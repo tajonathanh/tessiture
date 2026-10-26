@@ -90,7 +90,7 @@ def parse_dump(path: Path) -> tuple[pl.DataFrame, dict[str, int]]:
                         tm = d["track_metadata"]
                         key = track_key(tm.get("artist_name"), tm.get("track_name"))
                         user, ts = d["user_name"], int(d["timestamp"])
-                    except (ValueError, KeyError, TypeError):
+                    except (ValueError, KeyError, TypeError, AttributeError):  # AttributeError: track_metadata is null
                         counts["skipped_malformed"] += 1
                         continue
                     if key is None:

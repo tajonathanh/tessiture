@@ -41,7 +41,7 @@ def cmd_prepare(args) -> None:
         df, counts = lb.parse_dump(path)
         frames.append(df)
         totals = {k: totals.get(k, 0) + v for k, v in counts.items()}
-    listens = pl.concat(frames).unique()
+    listens = pl.concat(frames).unique(maintain_order=True)
 
     now = datetime.fromtimestamp(args.now, timezone.utc) if args.now else datetime.now(timezone.utc)
     future = listens.filter(pl.col("listened_at") > now).height
@@ -114,15 +114,17 @@ def cmd_human_sheet(args) -> None:
     seeds = [split_session(list(t))[0] for t in apple.sample(args.n, seed=42)["tracks"]]
     args.models = args.model
     model = build_models(args)[0]
-    cooc = CoOccurrence()
-    for m in (model, cooc):
+    # the baseline is co-occurrence, unless that is the model under test
+    baseline = MostPopular() if model.name == "cooc" else CoOccurrence()
+    for m in (model, baseline):
         print("fitting", m.name)
         m.fit(train)
     catalogue = train.select(pl.col("tracks").explode()).unique().sort("tracks")["tracks"].to_list()
-    public, key = make_sheet(seeds, {"model": model, "cooc": cooc}, catalogue, per_source=args.per_source)
+    public, key = make_sheet(seeds, {"model": model, baseline.name: baseline}, catalogue,
+                             per_source=args.per_source)
     out = Path(args.out) if args.out else RESULTS_DIR / "human" / datetime.now().strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=True)
-    public.write_csv(out / "sheet.csv")
+    public.write_csv(out / "sheet.csv", include_bom=True)  # Excel needs the BOM to show accents
     key.write_csv(out / "key.csv")
     print(f"sheet: {out / 'sheet.csv'}  (share this; fill 'rating' with save / neutral / skip)")
     print(f"key:   {out / 'key.csv'}  (keep this hidden until ratings are in)")

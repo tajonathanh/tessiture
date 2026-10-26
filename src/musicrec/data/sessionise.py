@@ -10,7 +10,8 @@ def sessionise(
 ) -> pl.DataFrame:
     """listens: user, listened_at, track -> session_id, user, start, tracks."""
     gap = timedelta(minutes=gap_minutes)
-    df = listens.sort("user", "listened_at").with_columns(
+    # track breaks timestamp ties so the order never depends on input row order
+    df = listens.sort("user", "listened_at", "track").with_columns(
         new=(pl.col("user") != pl.col("user").shift(1)).fill_null(True)
         | ((pl.col("listened_at") - pl.col("listened_at").shift(1)) > gap).fill_null(True)
     )

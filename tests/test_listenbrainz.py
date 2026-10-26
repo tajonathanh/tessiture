@@ -58,9 +58,10 @@ def test_parse_dump_skips_bad_lines_and_dedupes(tmp_path):
         listen("v", ts, "B", "Three"),
         listen("v", ts, "", "No artist"),
         "{not json",
+        '{"user_name": "u", "timestamp": 1, "track_metadata": null}',
     ]
     df, counts = parse_dump(make_dump(tmp_path / "d.tar.zst", lines))
-    assert counts == {"listens": 4, "skipped_no_track": 1, "skipped_malformed": 1}
+    assert counts == {"listens": 4, "skipped_no_track": 1, "skipped_malformed": 2}
     assert df.height == 3
     assert df.columns == ["user", "listened_at", "track"]
     assert df.sort("user", "listened_at")["track"].to_list() == ["a\tone", "a\ttwo", "b\tthree"]

@@ -42,14 +42,29 @@ def make_sheet(seeds: list[list[str]], models: dict, catalogue: list[str],
     return pl.DataFrame(public), pl.DataFrame(key)
 
 
+def _read_sheet(path: Path) -> pl.DataFrame:
+    """Accepts ',' or ';' separators (French Excel saves with ';'). The UTF-8 BOM is stripped."""
+    header = path.read_text(encoding="utf-8-sig").split("\n", 1)[0]
+    sep = ";" if header.count(";") > header.count(",") else ","
+    return pl.read_csv(path, separator=sep, infer_schema=False, encoding="utf8-lossy")
+
+
 def analyse(ratings_csv: Path, key_csv: Path, n_boot: int = 10_000, seed: int = 42) -> pl.DataFrame:
-    """'save' rate per source with a 95% bootstrap confidence interval. Ratings: save / neutral / skip."""
-    ratings = pl.read_csv(ratings_csv).join(pl.read_csv(key_csv), on="item_id")
+    """'save' rate per source with a 95% bootstrap confidence interval. Ratings: save / neutral / skip;
+    blank ratings are counted as unrated and left out of the rate."""
+    ratings = _read_sheet(ratings_csv).join(_read_sheet(key_csv), on="item_id")
+    rating = pl.col("rating").fill_null("").str.strip_chars().str.to_lowercase()
+    ratings = ratings.with_columns(rating.alias("rating"))
     rng = np.random.default_rng(seed)
     rows = []
     for source, group in sorted(ratings.group_by("source"), key=lambda g: g[0][0]):
-        saved = (group["rating"].str.strip_chars().str.to_lowercase() == "save").to_numpy().astype(float)
-        boots = rng.choice(saved, size=(n_boot, len(saved)), replace=True).mean(axis=1)
-        rows.append({"source": source[0], "n": len(saved), "save_rate": saved.mean(),
-                     "ci_low": float(np.percentile(boots, 2.5)), "ci_high": float(np.percentile(boots, 97.5))})
+        rated = group.filter(pl.col("rating") != "")
+        saved = (rated["rating"] == "save").to_numpy().astype(float)
+        row = {"source": source[0], "n": len(saved), "n_unrated": group.height - rated.height,
+               "save_rate": None, "ci_low": None, "ci_high": None}
+        if len(saved):
+            boots = rng.choice(saved, size=(n_boot, len(saved)), replace=True).mean(axis=1)
+            row.update(save_rate=float(saved.mean()), ci_low=float(np.percentile(boots, 2.5)),
+                       ci_high=float(np.percentile(boots, 97.5)))
+        rows.append(row)
     return pl.DataFrame(rows)

@@ -74,7 +74,9 @@ def test_human_sheet_and_analyse(tmp_path, monkeypatch):
 
     out = tmp_path / "human"
     cli.main(["human-sheet", "--apple", str(csv), "--model", "cooc", "--n", "2", "--per-source", "1", "--out", str(out)])
+    assert (out / "sheet.csv").read_bytes().startswith(b"\xef\xbb\xbf")  # BOM so Excel shows accents
     sheet, key = pl.read_csv(out / "sheet.csv"), pl.read_csv(out / "key.csv")
+    assert sorted(key["source"].unique()) == ["model", "popular", "random"]  # cooc never vs itself
     assert sheet.height == 2 * 3 and "source" not in sheet.columns
 
     sheet.with_columns(pl.lit("save").alias("rating")).write_csv(out / "ratings.csv")

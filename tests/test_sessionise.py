@@ -36,6 +36,15 @@ def test_users_never_share_a_session():
     assert s["session_id"].to_list() == [f"u:{int(T0.timestamp())}", f"v:{int(T0.timestamp()) + 60}"]
 
 
+def test_same_timestamp_listens_order_does_not_depend_on_input_order():
+    df = listens([("u", 0, t) for t in "abcdefgh"])
+    orders = {
+        tuple(sessionise(df.sample(fraction=1.0, shuffle=True, seed=i), min_len=1)["tracks"][0])
+        for i in range(10)
+    }
+    assert len(orders) == 1
+
+
 def test_dedupe_keeps_first_occurrence_order():
     df = listens([("u", i, t) for i, t in enumerate("abac")])
     assert sessionise(df, min_len=1)["tracks"].to_list() == [["a", "b", "c"]]

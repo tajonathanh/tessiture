@@ -57,3 +57,15 @@ def test_analyse_save_rate_with_bootstrap_ci(tmp_path):
     assert rows["model"]["save_rate"] == pytest.approx(0.8)
     assert rows["random"]["save_rate"] == pytest.approx(0.1)
     assert rows["model"]["ci_low"] < 0.8 < rows["model"]["ci_high"]
+
+
+def test_analyse_ignores_blank_ratings_and_reads_excel_semicolon_csv(tmp_path):
+    (tmp_path / "key.csv").write_text("item_id,source\n0,model\n1,model\n2,model\n")
+    # French Excel: BOM, ';' separator, an unrated row
+    (tmp_path / "ratings.csv").write_text(
+        "﻿item_id;seed_no;artist;title;rating\n0;0;björk;jóga;save\n1;0;a;b;\n2;0;c;d;skip\n",
+        encoding="utf-8",
+    )
+    row = analyse(tmp_path / "ratings.csv", tmp_path / "key.csv", n_boot=200).row(0, named=True)
+    assert row["n"] == 2 and row["n_unrated"] == 1
+    assert row["save_rate"] == pytest.approx(0.5)
