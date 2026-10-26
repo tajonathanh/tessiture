@@ -1,0 +1,122 @@
+"""musicrec download | prepare | evaluate"""
+
+import argparse
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import polars as pl
+
+from musicrec.config import data_dir
+from musicrec.data import listenbrainz as lb
+from musicrec.data.sessionise import filter_catalogue, sessionise
+from musicrec.data.split import time_split
+from musicrec.eval.harness import evaluate
+from musicrec.eval.report import write_report
+from musicrec.models.als import ImplicitALS
+from musicrec.models.cooccurrence import CoOccurrence
+from musicrec.models.item2vec import Item2Vec
+from musicrec.models.popular import MostPopular
+
+RESULTS_DIR = Path(__file__).resolve().parents[2] / "results"
+
+
+def cmd_download(args) -> None:
+    for url in lb.list_incremental_dumps(args.n):
+        print("downloading", url)
+        print("ok", lb.download(url, data_dir() / "raw"))
+
+
+def cmd_prepare(args) -> None:
+    d = data_dir()
+    dumps = sorted((d / "raw").glob("listenbrainz-listens-dump-*.tar.zst"))
+    if not dumps:
+        sys.exit(f"no dumps in {d / 'raw'}; run `musicrec download` first")
+    frames, totals = [], {}
+    for path in dumps:
+        print("parsing", path.name)
+        df, counts = lb.parse_dump(path)
+        frames.append(df)
+        totals = {k: totals.get(k, 0) + v for k, v in counts.items()}
+    listens = pl.concat(frames).unique()
+
+    now = datetime.fromtimestamp(args.now, timezone.utc) if args.now else datetime.now(timezone.utc)
+    future = listens.filter(pl.col("listened_at") > now).height
+    listens = listens.filter(pl.col("listened_at") <= now)
+
+    sessions = sessionise(listens)
+    train, val, test = time_split(sessions, days=args.days)
+    train = filter_catalogue(train)
+    for name, df in [("train", train), ("val", val), ("test", test)]:
+        df.write_parquet(d / "processed" / f"{name}.parquet")
+    manifest = {
+        "dumps": [p.name for p in dumps],
+        "parse": totals,
+        "dropped_future_listens": future,
+        "listens": listens.height,
+        "users": listens["user"].n_unique(),
+        "sessions": {"all": sessions.height, "train": train.height, "val": val.height, "test": test.height},
+        "train_tracks": train.select(pl.col("tracks").explode()).n_unique(),
+        "split_days": args.days,
+        "rules": {"gap_minutes": 30, "session_len": [5, 100], "min_track_sessions": 5},
+    }
+    (d / "processed" / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str))
+    print(json.dumps(manifest, indent=2, default=str))
+
+
+def build_models(args) -> list:
+    makers = {
+        "popular": MostPopular,
+        "cooc": CoOccurrence,
+        "als": lambda: ImplicitALS(factors=args.als_factors, alpha=args.als_alpha),
+        "item2vec": Item2Vec,
+    }
+    return [makers[name]() for name in args.models.split(",")]
+
+
+def cmd_evaluate(args) -> None:
+    processed = data_dir() / "processed"
+    train = pl.read_parquet(processed / "train.parquet")
+    test = pl.read_parquet(processed / f"{args.split}.parquet")
+    manifest = json.loads((processed / "manifest.json").read_text())
+    manifest["evaluated_split"] = args.split
+    manifest["sample"] = args.sample
+    rows = []
+    for model in build_models(args):
+        print("fitting", model.name)
+        model.fit(train)
+        print("evaluating", model.name)
+        rows.append(evaluate(model, test, train, model.name, sample=args.sample))
+        if model.name == "als":
+            manifest["als"] = {"factors": args.als_factors, "alpha": args.als_alpha}
+    out = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M%S")
+    write_report(rows, manifest, out)
+    print((out / "report.md").read_text(encoding="utf-8"))
+
+
+def main(argv: list[str] | None = None) -> None:
+    sys.stdout.reconfigure(encoding="utf-8")
+    p = argparse.ArgumentParser(prog="musicrec")
+    sub = p.add_subparsers(required=True)
+
+    s = sub.add_parser("download", help="fetch the newest ListenBrainz incremental dumps")
+    s.add_argument("--n", type=int, default=1, help="number of non-empty dumps")
+    s.set_defaults(func=cmd_download)
+
+    s = sub.add_parser("prepare", help="parse dumps into train/val/test sessions")
+    s.add_argument("--days", type=int, default=7, help="length of the test and val windows")
+    s.add_argument("--now", type=int, help="epoch seconds; listens after this are dropped (default: now)")
+    s.set_defaults(func=cmd_prepare)
+
+    s = sub.add_parser("evaluate", help="fit models and score them")
+    s.add_argument("--models", default="popular,cooc,als,item2vec")
+    s.add_argument("--split", choices=["val", "test"], default="val")
+    s.add_argument("--sample", type=int, default=None, help="max test sessions to score")
+    s.add_argument("--als-factors", type=int, default=128)
+    s.add_argument("--als-alpha", type=float, default=40.0)
+    s.add_argument("--out", default=str(RESULTS_DIR))
+    s.set_defaults(func=cmd_evaluate)
+
+    args = p.parse_args(argv)
+    args.func(args)

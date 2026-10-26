@@ -1,2 +1,4 @@
 def main() -> None:
-    print("Hello from musicrec!")
+    from musicrec.cli import main as cli_main
+
+    cli_main()
