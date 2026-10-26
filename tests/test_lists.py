@@ -41,9 +41,26 @@ class FakeModels:
         return [t for t in reversed(TRACKS) if t not in exclude][:k]
 
 
+def _a_first_share(rng_factory, runs=10_000):
+    firsts = []
+    for i in range(runs):
+        out = team_draft(RA, RB, 18, rng_factory(i), set())
+        firsts += [t == "A" for _, t, first in out if first]
+    return sum(firsts) / len(firsts)
+
+
 def test_team_draft_fair_over_many_flips():
-    shares = [sum(t == "A" for _, t, _ in team_draft(RA, RB, 18, random.Random(i), set())) for i in range(10_000)]
-    assert abs(sum(shares) / (18 * 10_000) - 0.5) < 0.02
+    share = _a_first_share(random.Random)
+    assert abs(share - 0.5) < 0.02
+
+
+def test_team_draft_coin_check_can_fail():
+    class Biased(random.Random):
+        def random(self):
+            return 0.1
+
+    share = _a_first_share(Biased, runs=100)
+    assert share > 0.9 or share < 0.1
 
 
 def test_team_draft_skips_duplicates_and_excluded():
