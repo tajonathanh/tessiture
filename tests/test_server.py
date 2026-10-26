@@ -242,12 +242,21 @@ def test_rate_limit_keys_by_user_then_forwarded_ip(store):
     for _ in range(20):
         recommend(c)
     assert recommend(c).status_code == 429
-    # another client IP (first X-Forwarded-For hop) has its own budget
-    r = c.post("/api/recommend", json={"songs": SONGS}, headers={"x-forwarded-for": "203.0.113.9, 10.0.0.1"})
+    # another client IP (last X-Forwarded-For hop, the one Render's proxy appends) has its own budget
+    r = c.post("/api/recommend", json={"songs": SONGS}, headers={"x-forwarded-for": "10.0.0.1, 203.0.113.9"})
     assert r.status_code == 200
     # a consented user is keyed by user id, not IP
     consent(c)
     assert recommend(c).status_code == 200
+
+
+def test_spoofed_leading_forwarded_hop_gets_no_fresh_budget(store):
+    c = make_client(store)
+    for i in range(20):
+        h = {"x-forwarded-for": f"198.51.100.{i}, 203.0.113.9"}
+        assert c.post("/api/recommend", json={"songs": SONGS}, headers=h).status_code == 200
+    h = {"x-forwarded-for": "198.51.100.250, 203.0.113.9"}
+    assert c.post("/api/recommend", json={"songs": SONGS}, headers=h).status_code == 429
 
 
 def test_rate_limiter_sliding_window():
@@ -444,3 +453,84 @@ def test_cli_serve(monkeypatch, tmp_path):
     cli.main(["serve", "--artifacts", str(tmp_path), "--db", f"sqlite:///{tmp_path / 'x.db'}", "--port", "8123"])
     assert seen["port"] == 8123 and seen["access_log"] is False
     assert TestClient(seen["app"]).post("/api/recommend", json={"songs": SONGS}).status_code == 200
+
+
+# --- cookie lookup only on /api/ ------------------------------------------------------------
+
+class SpyStore(Store):
+    def __init__(self, url):
+        super().__init__(url)
+        self.calls = []
+
+    def user_exists(self, user_id):
+        self.calls.append("user_exists")
+        return super().user_exists(user_id)
+
+    def touch(self, user_id):
+        self.calls.append("touch")
+        return super().touch(user_id)
+
+
+def test_pages_and_static_make_no_store_calls(tmp_path):
+    spy = SpyStore(f"sqlite:///{tmp_path / 'spy.db'}")
+    c = make_client(spy)
+    consent(c)
+    spy.calls.clear()
+    for path in ("/", "/privacy", "/static/index.html"):
+        assert c.get(path).status_code == 200
+    assert spy.calls == []
+    recommend(c)
+    assert spy.calls == ["user_exists", "touch"]
+
+
+def test_stale_cookie_not_cleared_on_pages_but_cleared_on_api(client):
+    client.cookies.set("uid", "00000000-0000-0000-0000-000000000000")
+    assert "set-cookie" not in client.get("/").headers
+    assert "uid=" in recommend(client).headers.get("set-cookie", "")
+
+
+# --- CSRF / consent forgery ------------------------------------------------------------------
+
+def test_form_and_text_posts_to_consent_refused(client, store):
+    r = client.post("/api/consent", data={"ref": "x"})
+    assert r.status_code == 403
+    r = client.post("/api/consent", content=b"{}", headers={"content-type": "text/plain"})
+    assert r.status_code == 403
+    r = client.post("/api/consent", content=b"")
+    assert r.status_code == 403
+    assert rows(store, "users") == [] and "uid" not in client.cookies
+
+
+@pytest.mark.parametrize("path", ["/api/recommend", "/api/events", "/api/survey"])
+def test_non_json_posts_refused(client, path):
+    consent(client)
+    assert client.post(path, content=b"{}", headers={"content-type": "text/plain"}).status_code == 403
+
+
+def test_json_with_charset_accepted(client):
+    r = client.post("/api/consent", content=b"{}", headers={"content-type": "application/json; charset=utf-8"})
+    assert r.status_code == 200
+
+
+@pytest.mark.parametrize("headers", [{"origin": "https://evil.example"}, {"origin": "null"},
+                                     {"sec-fetch-site": "cross-site"}])
+def test_cross_site_import_refused(client, headers):
+    r = client.post("/api/import", data={"text": "art1 - title1"}, headers=headers)
+    assert r.status_code == 403
+
+
+@pytest.mark.parametrize("headers", [{"origin": "https://evil.example"}, {"sec-fetch-site": "cross-site"}])
+def test_cross_site_json_and_delete_refused(client, store, headers):
+    assert client.post("/api/consent", json={}, headers=headers).status_code == 403
+    assert rows(store, "users") == []
+    consent(client)
+    assert client.delete("/api/me", headers=headers).status_code == 403
+    assert len(rows(store, "users")) == 1
+
+
+def test_same_origin_requests_work(client):
+    same = {"origin": "http://testserver", "sec-fetch-site": "same-origin"}
+    assert client.post("/api/consent", json={}, headers=same).status_code == 200
+    assert client.post("/api/import", data={"text": "art1 - title1"}, headers=same).status_code == 200
+    assert client.post("/api/recommend", json={"songs": SONGS}, headers=same).status_code == 200
+    assert client.delete("/api/me", headers=same).status_code == 204

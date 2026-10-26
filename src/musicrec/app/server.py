@@ -14,6 +14,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 from fastapi import FastAPI, Request
@@ -99,10 +100,28 @@ def _err(status: int, error: str, **extra) -> JSONResponse:
 
 
 def _client_ip(request: Request) -> str:
+    # The LAST hop is the one Render's proxy appends; earlier hops are whatever the client sent.
     fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()
+    if fwd and fwd.split(",")[-1].strip():
+        return fwd.split(",")[-1].strip()
     return request.client.host if request.client else "unknown"
+
+
+def _forgery_reason(request: Request) -> str | None:
+    """Why a state-changing /api/ request looks cross-site (CSRF), or None if it is fine.
+
+    Cross-site HTML forms can only send urlencoded, multipart or text/plain bodies, and no CORS is enabled,
+    so requiring application/json on JSON routes blocks forged posts. /api/import takes form uploads, so it
+    (and DELETE) rely on the browser's Sec-Fetch-Site and Origin headers instead; all routes check them."""
+    if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
+        return "cross-site request"
+    origin = request.headers.get("origin")
+    if origin is not None and urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower():
+        return "cross-origin request"
+    if request.method == "POST" and request.url.path != "/api/import":
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return "Content-Type must be application/json"
+    return None
 
 
 async def _read_capped(request: Request, cap: int) -> bytes | None:
@@ -164,7 +183,14 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
 
     @app.middleware("http")
     async def consent_cookie(request: Request, call_next):
-        raw, uid, stale = request.cookies.get(COOKIE), None, False
+        api = request.url.path.startswith("/api/")
+        if api and request.method not in ("GET", "HEAD", "OPTIONS") and (why := _forgery_reason(request)):
+            resp = _err(403, f"Refused: {why}")
+            for k, v in _HEADERS.items():
+                resp.headers.setdefault(k, v)
+            return resp
+        # only API calls look the cookie up: pages and static files never touch the database
+        raw, uid, stale = (request.cookies.get(COOKIE) if api else None), None, False
         if raw is not None:
             if _valid_uuid(raw) and await run_in_threadpool(store.user_exists, raw):
                 uid = raw
