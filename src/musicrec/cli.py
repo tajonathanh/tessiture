@@ -1,0 +1,180 @@
+"""musicrec download | prepare | evaluate | human-sheet | human-analyse"""
+
+import argparse
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import polars as pl
+
+from musicrec.config import data_dir
+from musicrec.data import listenbrainz as lb
+from musicrec.data.apple import apple_sessions
+from musicrec.data.sessionise import filter_catalogue, sessionise
+from musicrec.data.split import time_split
+from musicrec.eval.harness import evaluate, split_session
+from musicrec.eval.human import analyse, make_sheet
+from musicrec.eval.report import write_report
+from musicrec.models.als import ImplicitALS
+from musicrec.models.cooccurrence import CoOccurrence
+from musicrec.models.item2vec import Item2Vec
+from musicrec.models.popular import MostPopular
+
+RESULTS_DIR = Path(__file__).resolve().parents[2] / "results"
+
+
+def cmd_download(args) -> None:
+    for url in lb.list_incremental_dumps(args.n):
+        print("downloading", url)
+        print("ok", lb.download(url, data_dir() / "raw"))
+
+
+def cmd_prepare(args) -> None:
+    d = data_dir()
+    dumps = sorted((d / "raw").glob("listenbrainz-listens-dump-*.tar.zst"))
+    if not dumps:
+        sys.exit(f"no dumps in {d / 'raw'}; run `musicrec download` first")
+    frames, totals = [], {}
+    for path in dumps:
+        print("parsing", path.name)
+        df, counts = lb.parse_dump(path)
+        frames.append(df)
+        totals = {k: totals.get(k, 0) + v for k, v in counts.items()}
+    listens = pl.concat(frames).unique(maintain_order=True)
+
+    now = datetime.fromtimestamp(args.now, timezone.utc) if args.now else datetime.now(timezone.utc)
+    future = listens.filter(pl.col("listened_at") > now).height
+    listens = listens.filter(pl.col("listened_at") <= now)
+
+    sessions = sessionise(listens)
+    train, val, test = time_split(sessions, days=args.days)
+    train = filter_catalogue(train)
+    for name, df in [("train", train), ("val", val), ("test", test)]:
+        df.write_parquet(d / "processed" / f"{name}.parquet")
+    manifest = {
+        "dumps": [p.name for p in dumps],
+        "parse": totals,
+        "dropped_future_listens": future,
+        "listens": listens.height,
+        "users": listens["user"].n_unique(),
+        "sessions": {"all": sessions.height, "train": train.height, "val": val.height, "test": test.height},
+        "train_tracks": train.select(pl.col("tracks").explode()).n_unique(),
+        "split_days": args.days,
+        "rules": {"gap_minutes": 30, "session_len": [5, 100], "min_track_sessions": 5},
+    }
+    (d / "processed" / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str))
+    print(json.dumps(manifest, indent=2, default=str))
+
+
+def build_models(args) -> list:
+    makers = {
+        "popular": MostPopular,
+        "cooc": CoOccurrence,
+        "als": lambda: ImplicitALS(factors=args.als_factors, alpha=args.als_alpha),
+        "item2vec": Item2Vec,
+    }
+    return [makers[name]() for name in args.models.split(",")]
+
+
+def cmd_evaluate(args) -> None:
+    processed = data_dir() / "processed"
+    train = pl.read_parquet(processed / "train.parquet")
+    test = pl.read_parquet(processed / f"{args.split}.parquet")
+    manifest = json.loads((processed / "manifest.json").read_text())
+    manifest["evaluated_split"] = args.split
+    manifest["sample"] = args.sample
+    apple = None
+    if args.apple:
+        apple, counts = apple_sessions(Path(args.apple))
+        catalogue = set(train.select(pl.col("tracks").explode())["tracks"].to_list())
+        plays = apple.select(pl.col("tracks").explode())["tracks"]
+        counts["in_catalogue_share"] = round(plays.is_in(list(catalogue)).mean(), 4) if plays.len() else 0.0
+        manifest["apple"] = counts
+    rows = []
+    for model in build_models(args):
+        print("fitting", model.name)
+        model.fit(train)
+        print("evaluating", model.name)
+        rows.append(evaluate(model, test, train, model.name, sample=args.sample))
+        if apple is not None:
+            rows.append(evaluate(model, apple, train, f"{model.name} (apple)"))
+        if model.name == "als":
+            manifest["als"] = {"factors": args.als_factors, "alpha": args.als_alpha}
+    out = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M%S")
+    write_report(rows, manifest, out)
+    print((out / "report.md").read_text(encoding="utf-8"))
+
+
+def cmd_human_sheet(args) -> None:
+    train = pl.read_parquet(data_dir() / "processed" / "train.parquet")
+    apple, _ = apple_sessions(Path(args.apple))
+    if apple.height < args.n:
+        sys.exit(f"only {apple.height} Apple sessions; lower --n")
+    seeds = [split_session(list(t))[0] for t in apple.sample(args.n, seed=42)["tracks"]]
+    args.models = args.model
+    model = build_models(args)[0]
+    # the baseline is co-occurrence, unless that is the model under test
+    baseline = MostPopular() if model.name == "cooc" else CoOccurrence()
+    for m in (model, baseline):
+        print("fitting", m.name)
+        m.fit(train)
+    catalogue = train.select(pl.col("tracks").explode()).unique().sort("tracks")["tracks"].to_list()
+    public, key = make_sheet(seeds, {"model": model, baseline.name: baseline}, catalogue,
+                             per_source=args.per_source)
+    out = Path(args.out) if args.out else RESULTS_DIR / "human" / datetime.now().strftime("%Y%m%d-%H%M%S")
+    out.mkdir(parents=True, exist_ok=True)
+    public.write_csv(out / "sheet.csv", include_bom=True)  # Excel needs the BOM to show accents
+    key.write_csv(out / "key.csv")
+    print(f"sheet: {out / 'sheet.csv'}  (share this; fill 'rating' with save / neutral / skip)")
+    print(f"key:   {out / 'key.csv'}  (keep this hidden until ratings are in)")
+
+
+def cmd_human_analyse(args) -> None:
+    ratings = Path(args.ratings)
+    result = analyse(ratings, Path(args.key))
+    result.write_csv(ratings.parent / "analysis.csv")
+    print(result)
+
+
+def main(argv: list[str] | None = None) -> None:
+    sys.stdout.reconfigure(encoding="utf-8")
+    p = argparse.ArgumentParser(prog="musicrec")
+    sub = p.add_subparsers(required=True)
+
+    s = sub.add_parser("download", help="fetch the newest ListenBrainz incremental dumps")
+    s.add_argument("--n", type=int, default=1, help="number of non-empty dumps")
+    s.set_defaults(func=cmd_download)
+
+    s = sub.add_parser("prepare", help="parse dumps into train/val/test sessions")
+    s.add_argument("--days", type=int, default=7, help="length of the test and val windows")
+    s.add_argument("--now", type=int, help="epoch seconds; listens after this are dropped (default: now)")
+    s.set_defaults(func=cmd_prepare)
+
+    s = sub.add_parser("evaluate", help="fit models and score them")
+    s.add_argument("--models", default="popular,cooc,als,item2vec")
+    s.add_argument("--split", choices=["val", "test"], default="val")
+    s.add_argument("--sample", type=int, default=None, help="max test sessions to score")
+    s.add_argument("--als-factors", type=int, default=128)
+    s.add_argument("--als-alpha", type=float, default=40.0)
+    s.add_argument("--apple", help="path to 'Apple Music Play Activity.csv'; also scores your own sessions")
+    s.add_argument("--out", default=str(RESULTS_DIR))
+    s.set_defaults(func=cmd_evaluate)
+
+    s = sub.add_parser("human-sheet", help="blind listening-test sheet from your Apple sessions")
+    s.add_argument("--apple", required=True)
+    s.add_argument("--model", default="item2vec", choices=["popular", "cooc", "als", "item2vec"])
+    s.add_argument("--n", type=int, default=10, help="number of seed sessions")
+    s.add_argument("--per-source", type=int, default=5)
+    s.add_argument("--als-factors", type=int, default=256)
+    s.add_argument("--als-alpha", type=float, default=100.0)
+    s.add_argument("--out")
+    s.set_defaults(func=cmd_human_sheet)
+
+    s = sub.add_parser("human-analyse", help="save rate per source with 95% bootstrap CI")
+    s.add_argument("ratings", help="the sheet with the 'rating' column filled in (one row per rating)")
+    s.add_argument("--key", required=True)
+    s.set_defaults(func=cmd_human_analyse)
+
+    args = p.parse_args(argv)
+    args.func(args)
