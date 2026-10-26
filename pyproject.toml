@@ -1,0 +1,31 @@
+[project]
+name = "musicrec"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "tajonathanh", email = "131923007+tajonathanh@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "gensim>=4.4.0",
+    "implicit>=0.7.3",
+    "numpy>=2.5.4",
+    "polars>=2.1.0",
+    "pyarrow>=26.0.0",
+    "requests>=2.34.2",
+    "scipy>=1.18.1",
+    "zstandard>=0.25.0",
+]
+
+[project.scripts]
+musicrec = "musicrec:main"
+
+[build-system]
+requires = ["uv_build>=0.13.5,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
