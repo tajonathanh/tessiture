@@ -1,4 +1,4 @@
-"""musicrec download | prepare | evaluate | human-sheet | human-analyse"""
+"""musicrec download | prepare | evaluate | human-sheet | human-analyse | export-models"""
 
 import argparse
 import json
@@ -137,6 +137,33 @@ def cmd_human_analyse(args) -> None:
     print(result)
 
 
+def cmd_export_models(args) -> None:
+    import tracemalloc
+
+    from musicrec.app.artifacts import Models, export_artifacts
+    from musicrec.app.matching import artist_of, rekey
+
+    train = pl.read_parquet(data_dir() / "processed" / "train.parquet")
+    out = Path(args.out) if args.out else data_dir() / "artifacts"
+    manifest = export_artifacts(train, out, als_factors=args.als_factors, als_alpha=args.als_alpha)
+    print(json.dumps(manifest, indent=2, ensure_ascii=False))
+    print(f"artefacts: {manifest['bytes'] / 1e6:.1f} MB on disk")
+
+    queries = [[k for k in map(rekey, t[:20]) if k] for t in train.sample(5, seed=0)["tracks"]]
+    tracemalloc.start()
+    models = Models.load(out)
+    for seeds in queries:
+        for team in ("cooc", "als"):
+            ranked = models.rank(team, seeds, 200)
+        if ranked and seeds:
+            models.top_seed(seeds, ranked[0])
+        models.artist_rank([artist_of(s) for s in seeds], 10)
+        models.popular(set(seeds), 20)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    print(f"load + 5 queries: tracemalloc peak {peak / 1e6:.1f} MB")
+
+
 def main(argv: list[str] | None = None) -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(prog="musicrec")
@@ -175,6 +202,12 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("ratings", help="the sheet with the 'rating' column filled in (one row per rating)")
     s.add_argument("--key", required=True)
     s.set_defaults(func=cmd_human_analyse)
+
+    s = sub.add_parser("export-models", help="export cooc + ALS as numpy artefacts for the web app")
+    s.add_argument("--out", help="output directory (default: <data dir>/artifacts)")
+    s.add_argument("--als-factors", type=int, default=256)
+    s.add_argument("--als-alpha", type=float, default=100.0)
+    s.set_defaults(func=cmd_export_models)
 
     args = p.parse_args(argv)
     args.func(args)
