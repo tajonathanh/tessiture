@@ -40,7 +40,7 @@ class Matcher:
     def __init__(self, catalogue: Iterable[str]):
         self._keys = set(catalogue)
         self._titles: dict[str, list[str]] = defaultdict(list)
-        for k in self._keys:
+        for k in sorted(self._keys):
             self._titles[artist_of(k)].append(k.split("\t", 1)[1])
 
     def match(self, artist: str | None, title: str | None) -> str | None:
@@ -50,10 +50,10 @@ class Matcher:
         if key in self._keys:
             return key
         a, t = key.split("\t", 1)
-        best, best_ratio = None, FUZZY_THRESHOLD
+        best, best_ratio = None, -1.0
         for cand in self._titles.get(a, ()):
             r = SequenceMatcher(None, t, cand).ratio()
-            if r >= best_ratio:
+            if r > best_ratio or (r == best_ratio and cand < best):
                 best, best_ratio = cand, r
         return f"{a}\t{best}" if best is not None else None
 

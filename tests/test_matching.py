@@ -40,3 +40,9 @@ def test_matcher_exact_then_fuzzy_same_artist():
     assert m.match("Radiohead", "Creep") is None                                # below threshold
     assert m.match("Muse", "Weird Fishes") is None                              # never across artists
     assert m.knows_artist("RADIOHEAD") and not m.knows_artist("Coldplay")
+
+
+def test_fuzzy_tie_breaks_alphabetically_regardless_of_order():
+    # "song a" and "song b" are equally similar to "song c"
+    for cat in (["x\tsong b", "x\tsong a"], ["x\tsong a", "x\tsong b"]):
+        assert Matcher(cat).match("X", "Song C") == "x\tsong a"
