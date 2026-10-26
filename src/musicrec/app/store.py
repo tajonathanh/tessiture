@@ -1,0 +1,187 @@
+"""Event store: SQLAlchemy Core on SQLite (local, tests) or Postgres (Neon). No IP address is ever stored.
+
+All timestamps are naive UTC. `client_ts` is stored as the client sent it, as text (ISO string or epoch)."""
+
+import json
+import uuid
+from datetime import datetime, timezone
+
+import polars as pl
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql, sqlite
+
+from musicrec.app.lists import BuiltList
+
+EVENT_TYPES = {"impression", "play", "play_progress", "save", "unsave", "skip", "open_apple", "no_preview"}
+
+md = sa.MetaData()
+users = sa.Table(
+    "users", md,
+    sa.Column("user_id", sa.String, primary_key=True),
+    sa.Column("created_at", sa.DateTime, nullable=False),
+    sa.Column("consent_at", sa.DateTime, nullable=False),
+    sa.Column("consent_version", sa.String, nullable=False),
+    sa.Column("cohort", sa.String, nullable=False),  # invited | public
+    sa.Column("last_active_at", sa.DateTime, nullable=False),
+)
+lists = sa.Table(
+    "lists", md,
+    sa.Column("list_id", sa.String, primary_key=True),
+    sa.Column("user_id", sa.String, nullable=False, index=True),
+    sa.Column("created_at", sa.DateTime, nullable=False),
+    sa.Column("phase", sa.String, nullable=False),  # aa | study
+    sa.Column("path", sa.String, nullable=False),  # model | artist_fallback | popular
+    sa.Column("n_seeds_in", sa.Integer, nullable=False),
+    sa.Column("n_seeds_matched", sa.Integer, nullable=False),
+    sa.Column("seeds", sa.Text, nullable=False),  # JSON
+    sa.Column("storefront", sa.String),
+)
+slots = sa.Table(
+    "slots", md,
+    sa.Column("list_id", sa.String, primary_key=True),
+    sa.Column("position", sa.Integer, primary_key=True),
+    sa.Column("track_key", sa.String, nullable=False),
+    sa.Column("source", sa.String, nullable=False),
+    sa.Column("team", sa.String),  # A | B | null
+    sa.Column("team_first", sa.Boolean),
+    sa.Column("reason", sa.String),
+)
+events = sa.Table(
+    "events", md,
+    sa.Column("event_id", sa.String, primary_key=True),
+    sa.Column("list_id", sa.String, nullable=False, index=True),
+    sa.Column("position", sa.Integer),
+    sa.Column("user_id", sa.String, nullable=False, index=True),
+    sa.Column("type", sa.String, nullable=False),
+    sa.Column("value", sa.Float),
+    sa.Column("client_ts", sa.String),
+    sa.Column("server_ts", sa.DateTime, nullable=False),
+)
+survey = sa.Table(
+    "survey", md,
+    sa.Column("user_id", sa.String, primary_key=True),
+    sa.Column("answers", sa.Text, nullable=False),  # JSON
+    sa.Column("created_at", sa.DateTime, nullable=False),
+)
+TABLES = [users, lists, slots, events, survey]
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _normalise_url(url: str) -> str:
+    # Neon hands out postgres:// or postgresql://; SQLAlchemy needs the psycopg (v3) driver named
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
+class Store:
+    def __init__(self, url: str):
+        self.engine = sa.create_engine(_normalise_url(url), pool_pre_ping=True)
+        self._insert = postgresql.insert if self.engine.dialect.name == "postgresql" else sqlite.insert
+
+    def init_schema(self) -> None:
+        md.create_all(self.engine)
+
+    def create_user(self, cohort: str, consent_version: str) -> str:
+        if cohort not in ("invited", "public"):
+            raise ValueError(f"unknown cohort {cohort!r}")
+        uid, now = str(uuid.uuid4()), _now()
+        with self.engine.begin() as c:
+            c.execute(users.insert().values(user_id=uid, created_at=now, consent_at=now,
+                                            consent_version=consent_version, cohort=cohort,
+                                            last_active_at=now))
+        return uid
+
+    def touch(self, user_id: str) -> None:
+        with self.engine.begin() as c:
+            c.execute(users.update().where(users.c.user_id == user_id).values(last_active_at=_now()))
+
+    def user_exists(self, user_id: str) -> bool:
+        with self.engine.connect() as c:
+            return c.execute(sa.select(users.c.user_id).where(users.c.user_id == user_id)).first() is not None
+
+    def save_list(self, user_id: str, phase: str, built: BuiltList, seeds_in: int, seeds_matched: int,
+                  seeds: list[str], storefront: str) -> str:
+        lid = str(uuid.uuid4())
+        with self.engine.begin() as c:
+            c.execute(lists.insert().values(list_id=lid, user_id=user_id, created_at=_now(), phase=phase,
+                                            path=built.path, n_seeds_in=seeds_in, n_seeds_matched=seeds_matched,
+                                            seeds=json.dumps(seeds, ensure_ascii=False), storefront=storefront))
+            if built.slots:
+                c.execute(slots.insert(), [
+                    {"list_id": lid, "position": s.position, "track_key": s.track, "source": s.source,
+                     "team": s.team, "team_first": s.team_first, "reason": s.reason} for s in built.slots])
+        return lid
+
+    def save_events(self, user_id: str, evs: list[dict]) -> int:
+        """Insert new events and return how many were new. Events of unknown type, or on a list that does
+        not belong to this user, are dropped. Resends (same event_id) are ignored."""
+        with self.engine.begin() as c:
+            own = {r[0] for r in c.execute(sa.select(lists.c.list_id).where(lists.c.user_id == user_id))}
+            now, rows, seen = _now(), [], set()
+            for e in evs:
+                if e.get("type") not in EVENT_TYPES or e.get("list_id") not in own:
+                    continue
+                eid = e.get("event_id")
+                if not eid or eid in seen:
+                    continue
+                seen.add(eid)
+                ts = e.get("client_ts")
+                rows.append({"event_id": str(eid), "list_id": e["list_id"], "position": e.get("position"),
+                             "user_id": user_id, "type": e["type"],
+                             "value": None if e.get("value") is None else float(e["value"]),
+                             "client_ts": None if ts is None else str(ts), "server_ts": now})
+            if not rows:
+                return 0
+            # one INSERT per row so rowcount is exact on both dialects
+            n = 0
+            stmt = self._insert(events).on_conflict_do_nothing(index_elements=["event_id"])
+            for r in rows:
+                n += max(c.execute(stmt, r).rowcount, 0)
+            return n
+
+    def save_survey(self, user_id: str, answers: dict) -> None:
+        with self.engine.begin() as c:
+            c.execute(survey.delete().where(survey.c.user_id == user_id))
+            c.execute(survey.insert().values(user_id=user_id, answers=json.dumps(answers, ensure_ascii=False),
+                                             created_at=_now()))
+
+    def _delete_users(self, c, ids: list[str]) -> None:
+        lids = sa.select(lists.c.list_id).where(lists.c.user_id.in_(ids))
+        c.execute(slots.delete().where(slots.c.list_id.in_(lids)))
+        c.execute(events.delete().where(sa.or_(events.c.user_id.in_(ids), events.c.list_id.in_(lids))))
+        c.execute(lists.delete().where(lists.c.user_id.in_(ids)))
+        c.execute(survey.delete().where(survey.c.user_id.in_(ids)))
+        c.execute(users.delete().where(users.c.user_id.in_(ids)))
+
+    def delete_user(self, user_id: str) -> None:
+        with self.engine.begin() as c:
+            self._delete_users(c, [user_id])
+
+    def purge_inactive(self, before: datetime) -> int:
+        if before.tzinfo is not None:
+            before = before.astimezone(timezone.utc).replace(tzinfo=None)
+        with self.engine.begin() as c:
+            ids = [r[0] for r in c.execute(sa.select(users.c.user_id).where(users.c.last_active_at < before))]
+            if ids:
+                self._delete_users(c, ids)
+            return len(ids)
+
+    def db_size_bytes(self) -> int | None:
+        if self.engine.dialect.name != "postgresql":
+            return None
+        with self.engine.connect() as c:
+            return int(c.execute(sa.text("SELECT pg_database_size(current_database())")).scalar_one())
+
+    def export_tables(self) -> dict[str, pl.DataFrame]:
+        out = {}
+        with self.engine.connect() as c:
+            for t in TABLES:
+                rows = [dict(r) for r in c.execute(sa.select(t)).mappings()]
+                out[t.name] = (pl.DataFrame(rows, infer_schema_length=None) if rows
+                               else pl.DataFrame({col.name: [] for col in t.columns}))
+        return out

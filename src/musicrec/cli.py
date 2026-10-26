@@ -1,4 +1,4 @@
-"""musicrec download | prepare | evaluate | human-sheet | human-analyse | export-models"""
+"""musicrec download | prepare | evaluate | human-sheet | human-analyse | export-models | purge-inactive"""
 
 import argparse
 import json
@@ -164,6 +164,16 @@ def cmd_export_models(args) -> None:
     print(f"load + 5 queries: tracemalloc peak {peak / 1e6:.1f} MB")
 
 
+def cmd_purge_inactive(args) -> None:
+    from datetime import timedelta
+
+    from musicrec.app.store import Store
+
+    before = datetime.now(timezone.utc) - timedelta(days=args.months * 365.25 / 12)
+    n = Store(args.db).purge_inactive(before)
+    print(f"purged {n} users inactive since before {before:%Y-%m-%d}")
+
+
 def main(argv: list[str] | None = None) -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(prog="musicrec")
@@ -208,6 +218,11 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--als-factors", type=int, default=256)
     s.add_argument("--als-alpha", type=float, default=100.0)
     s.set_defaults(func=cmd_export_models)
+
+    s = sub.add_parser("purge-inactive", help="delete users (and all their rows) inactive for N months")
+    s.add_argument("--db", required=True, help="database URL (sqlite:///... or postgresql://...)")
+    s.add_argument("--months", type=int, default=12)
+    s.set_defaults(func=cmd_purge_inactive)
 
     args = p.parse_args(argv)
     args.func(args)
