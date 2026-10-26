@@ -10,6 +10,7 @@ import polars as pl
 
 from musicrec.config import data_dir
 from musicrec.data import listenbrainz as lb
+from musicrec.data.apple import apple_sessions
 from musicrec.data.sessionise import filter_catalogue, sessionise
 from musicrec.data.split import time_split
 from musicrec.eval.harness import evaluate
@@ -82,12 +83,21 @@ def cmd_evaluate(args) -> None:
     manifest = json.loads((processed / "manifest.json").read_text())
     manifest["evaluated_split"] = args.split
     manifest["sample"] = args.sample
+    apple = None
+    if args.apple:
+        apple, counts = apple_sessions(Path(args.apple))
+        catalogue = set(train.select(pl.col("tracks").explode())["tracks"].to_list())
+        plays = apple.select(pl.col("tracks").explode())["tracks"]
+        counts["in_catalogue_share"] = round(plays.is_in(list(catalogue)).mean(), 4) if plays.len() else 0.0
+        manifest["apple"] = counts
     rows = []
     for model in build_models(args):
         print("fitting", model.name)
         model.fit(train)
         print("evaluating", model.name)
         rows.append(evaluate(model, test, train, model.name, sample=args.sample))
+        if apple is not None:
+            rows.append(evaluate(model, apple, train, f"{model.name} (apple)"))
         if model.name == "als":
             manifest["als"] = {"factors": args.als_factors, "alpha": args.als_alpha}
     out = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -115,6 +125,7 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--sample", type=int, default=None, help="max test sessions to score")
     s.add_argument("--als-factors", type=int, default=128)
     s.add_argument("--als-alpha", type=float, default=40.0)
+    s.add_argument("--apple", help="path to 'Apple Music Play Activity.csv'; also scores your own sessions")
     s.add_argument("--out", default=str(RESULTS_DIR))
     s.set_defaults(func=cmd_evaluate)
 
