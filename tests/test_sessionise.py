@@ -13,7 +13,7 @@ def listens(rows):
         {
             "user": [r[0] for r in rows],
             "listened_at": [T0 + timedelta(minutes=r[1]) for r in rows],
-            "recording_mbid": [r[2] for r in rows],
+            "track": [r[2] for r in rows],
         }
     )
 

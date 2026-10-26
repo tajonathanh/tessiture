@@ -8,7 +8,7 @@ import polars as pl
 def sessionise(
     listens: pl.DataFrame, gap_minutes: int = 30, min_len: int = 5, max_len: int = 100
 ) -> pl.DataFrame:
-    """listens: user, listened_at, recording_mbid -> session_id, user, start, tracks."""
+    """listens: user, listened_at, track -> session_id, user, start, tracks."""
     gap = timedelta(minutes=gap_minutes)
     df = listens.sort("user", "listened_at").with_columns(
         new=(pl.col("user") != pl.col("user").shift(1)).fill_null(True)
@@ -20,7 +20,7 @@ def sessionise(
         .agg(
             pl.col("user").first(),
             pl.col("listened_at").first().alias("start"),
-            pl.col("recording_mbid").unique(maintain_order=True).alias("tracks"),
+            pl.col("track").unique(maintain_order=True).alias("tracks"),
         )
         .filter(pl.col("tracks").list.len().is_between(min_len, max_len))
         .select(
