@@ -75,7 +75,16 @@
     const h = $("screen-" + name).querySelector("h1");
     if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
   }
-  const consent = () => store.get(K_CONSENT);
+  // localStorage.consent is "agreed:<version>" or "declined:<version>"; a choice made for another version of
+  // the notice doesn't count, so the consent screen comes back when the notice changes.
+  let serverVersion = null;
+  function consent() {
+    const v = store.get(K_CONSENT) || "";
+    const i = v.indexOf(":");
+    if (i < 0 || serverVersion === null || v.slice(i + 1) !== serverVersion) return null;
+    const choice = v.slice(0, i);
+    return choice === "agreed" || choice === "declined" ? choice : null;
+  }
 
   // ---------- storefront ----------
   const sfSelect = $("storefront");
@@ -139,8 +148,11 @@
     }
   }
   setInterval(flush, 5000);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(); });
-  window.addEventListener("pagehide", flush);
+  // play_progress is only reported on pause/end, so report what was heard so far before leaving
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") { reportProgress(); flush(); }
+  });
+  window.addEventListener("pagehide", () => { reportProgress(); flush(); });
 
   // ---------- consent ----------
   $("consent-agree").addEventListener("click", async () => {
@@ -150,8 +162,10 @@
     btn.disabled = true;
     try {
       const r = await fetchWake("/api/consent", jsonPost(ref ? { ref: ref.slice(0, 64) } : {}), "consent-status", false);
-      if (!r.ok) throw new Error(String(r.status));
-      store.set(K_CONSENT, "agreed");
+      const data = await readJson(r);
+      if (!r.ok || !data || typeof data.consent_version !== "string") throw new Error(String(r.status));
+      serverVersion = data.consent_version;
+      store.set(K_CONSENT, "agreed:" + serverVersion);
       show("import");
     } catch {
       showError("consent-error", "Couldn't reach the server. Please try again, or use the app without logging.");
@@ -160,7 +174,9 @@
     }
   });
   $("consent-decline").addEventListener("click", () => {
-    store.set(K_CONSENT, "declined");
+    // also drop a consent cookie that may have outlived localStorage (e.g. iOS purges storage after 7 days)
+    fetch("/api/decline", jsonPost({})).catch(() => {});
+    store.set(K_CONSENT, "declined:" + (serverVersion || ""));
     store.del(K_QUEUE);
     show("import");
   });
@@ -390,14 +406,39 @@
   let playing = null;          // {position, card, reported}
   const slotKey = (s) => `${s.artist}\t${s.title}`;
 
+  // <itunes-match>
+  function foldText(s) {
+    return String(s || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+  }
+  function mainArtist(s) {
+    const f = foldText(s).replace(/\s*[(\[]?\b(feat\.?|ft\.?|featuring)\s.*$/, "");
+    return f.split(/,\s|\s&\s|\sx\s|\sand\s/)[0].trim();
+  }
+  function coreTitle(s) {
+    return foldText(s).replace(/[(\[][^)\]]*[)\]]?/g, "").split(" - ")[0]
+      .replace(/\s+(feat\.?|ft\.?|featuring)\s.*$/, "")
+      .replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ").trim();  // "harder, better" = "harder better"
+  }
+  // The first iTunes result by the slot's artist, preferring the same title; null when no result is by them.
+  function pickResult(slot, results) {
+    const a = foldText(slot.artist), first = mainArtist(slot.artist);
+    const byArtist = results.filter((r) => r && (foldText(r.artistName) === a || mainArtist(r.artistName) === first));
+    if (!byArtist.length) return null;
+    const t = coreTitle(slot.title);
+    const same = byArtist.find((r) => coreTitle(r.trackName) === t);
+    return { result: same || byArtist[0], titleMatch: Boolean(same) };
+  }
+  // </itunes-match>
+
   function lookup(slot) {
     const k = `${storefront()}|${slotKey(slot)}`;
     if (meta.has(k)) return Promise.resolve(meta.get(k));
     if (inflight.has(k)) return inflight.get(k);
-    const p = itunesSearch(`${slot.artist} ${slot.title}`, 1).then((res) => {
-      const t = res[0];
+    const p = itunesSearch(`${slot.artist} ${slot.title}`, 5).then((res) => {
+      const pick = pickResult(slot, res);  // a result by another artist counts as "not found"
+      const t = pick && pick.result;
       const m = t ? { trackName: t.trackName, artistName: t.artistName, artworkUrl100: t.artworkUrl100,
-                      previewUrl: t.previewUrl, trackViewUrl: t.trackViewUrl } : null;
+                      previewUrl: t.previewUrl, trackViewUrl: t.trackViewUrl, titleMatch: pick.titleMatch } : null;
       meta.set(k, m);
       return m;
     }).finally(() => inflight.delete(k));
@@ -451,15 +492,19 @@
     const pos = slot.position;
     const playBtn = card.querySelector(".play-btn");
     if (m) {
-      card.querySelector(".card-title").textContent = m.trackName || slot.title;
-      card.querySelector(".card-artist").textContent = m.artistName || slot.artist;
-      card.dataset.title = m.trackName || slot.title;
-      card.dataset.artist = m.artistName || slot.artist;
+      card.dataset.match = m.titleMatch ? "exact" : "artist";
+      if (m.titleMatch && m.trackName && m.artistName) {
+        // same song: show Apple's capitalisation; otherwise the card keeps the slot's own title and artist
+        card.querySelector(".card-title").textContent = m.trackName;
+        card.querySelector(".card-artist").textContent = m.artistName;
+        card.dataset.title = m.trackName;
+        card.dataset.artist = m.artistName;
+      }
       if (m.artworkUrl100) {
         const img = card.querySelector(".art");
         img.addEventListener("error", () => { if (img.src !== m.artworkUrl100) img.src = m.artworkUrl100; }, { once: true });
         img.src = m.artworkUrl100.replace("100x100bb", "200x200bb");
-        img.alt = `Cover of ${m.trackName || slot.title}`;
+        img.alt = `Cover of ${card.dataset.title}`;
       }
       if (m.trackViewUrl) {
         const a = card.querySelector(".apple-badge");
@@ -473,6 +518,7 @@
       setPlayIcon(card, false);
       playBtn.onclick = () => play(card, pos, m);
     } else {
+      card.dataset.match = card.dataset.match || "none";
       card.querySelector(".no-preview").hidden = false;
       logEvent("no_preview", pos);
     }
@@ -684,7 +730,21 @@
     show(c === "agreed" || c === "declined" ? "import" : "consent");
   });
   updateSavedCount();
-  const c = consent();
-  show(c === "agreed" || c === "declined" ? "import" : "consent");
-  flush();
+  (async () => {
+    let st = null;
+    try {
+      const r = await fetchWake("/api/status", { cache: "no-store" }, "boot-status", false);
+      if (r.ok) st = await readJson(r);
+    } catch { /* offline: treated as no saved choice */ }
+    if (st && typeof st.consent_version === "string") serverVersion = st.consent_version;
+    let c = consent();
+    if (c === "agreed" && st && st.consented === false) {  // cookie gone or consent outdated: ask again
+      store.del(K_CONSENT);
+      c = null;
+    }
+    if (c === "declined" && st && st.consented === true) fetch("/api/decline", jsonPost({})).catch(() => {});
+    $("boot-status").hidden = true;
+    show(c ? "import" : "consent");
+    flush();
+  })();
 })();

@@ -462,9 +462,9 @@ class SpyStore(Store):
         super().__init__(url)
         self.calls = []
 
-    def user_exists(self, user_id):
-        self.calls.append("user_exists")
-        return super().user_exists(user_id)
+    def consent_version_of(self, user_id):
+        self.calls.append("consent_version_of")
+        return super().consent_version_of(user_id)
 
     def touch(self, user_id):
         self.calls.append("touch")
@@ -480,7 +480,7 @@ def test_pages_and_static_make_no_store_calls(tmp_path):
         assert c.get(path).status_code == 200
     assert spy.calls == []
     recommend(c)
-    assert spy.calls == ["user_exists", "touch"]
+    assert spy.calls == ["consent_version_of", "touch"]
 
 
 def test_stale_cookie_not_cleared_on_pages_but_cleared_on_api(client):
@@ -542,3 +542,62 @@ def test_csp_header_on_pages_and_api(client):
         assert "default-src 'self'" in csp and "script-src 'self'" in csp and "frame-ancestors 'none'" in csp
         assert "connect-src 'self' https://itunes.apple.com" in csp
         assert "unsafe-inline" not in csp
+
+
+# --- consent version and decline -----------------------------------------------------------------
+
+def test_status_reports_version_and_consent(client):
+    r = client.get("/api/status")
+    assert r.status_code == 200 and r.json() == {"consent_version": "1", "consented": False}
+    consent(client)
+    assert client.get("/api/status").json() == {"consent_version": "1", "consented": True}
+
+
+def test_consent_response_carries_version(client):
+    assert client.post("/api/consent", json={}).json() == {"consented": True, "consent_version": "1"}
+
+
+def test_stale_consent_version_is_not_consent(store):
+    old = make_client(store, consent_version="1")
+    uid = consent(old)
+    new = make_client(store, consent_version="2")
+    new.cookies.set("uid", uid)
+    assert new.get("/api/status").json() == {"consent_version": "2", "consented": False}
+    r = recommend(new)
+    assert r.status_code == 200 and r.json()["list_id"] is None
+    assert rows(store, "lists") == []
+    ev = {"event_id": "e1", "list_id": "l1", "type": "impression", "position": 0}
+    assert new.post("/api/events", json={"events": [ev]}).status_code == 204
+    assert rows(store, "events") == []
+    assert new.post("/api/survey", json={"answers": {"q1": 3}}).status_code == 403
+    # agreeing again re-consents the same user to the new version
+    r = new.post("/api/consent", json={})
+    assert r.status_code == 200 and f"uid={uid}" in r.headers["set-cookie"]
+    assert [(u["user_id"], u["consent_version"]) for u in rows(store, "users")] == [(uid, "2")]
+    assert new.get("/api/status").json()["consented"] is True
+    assert recommend(new).json()["list_id"] is not None
+
+
+def test_decline_clears_cookie_and_stops_logging(client, store):
+    uid = consent(client)
+    r = client.post("/api/decline", json={})
+    assert r.status_code == 200 and r.json() == {"consented": False}
+    assert "max-age=0" in r.headers.get("set-cookie", "").lower() or 'uid=""' in r.headers.get("set-cookie", "")
+    assert client.cookies.get("uid") is None
+    r = recommend(client)
+    assert r.json()["list_id"] is None and rows(store, "lists") == []
+    assert [u["user_id"] for u in rows(store, "users")] == [uid]  # withdrawn, not deleted
+
+
+def test_decline_without_cookie_is_harmless(client, store):
+    assert client.post("/api/decline", json={}).status_code == 200
+    assert rows(store, "users") == []
+
+
+def test_decline_requires_json(client):
+    assert client.post("/api/decline", data="x", headers={"content-type": "text/plain"}).status_code == 403
+
+
+def test_privacy_page_shows_consent_version(store):
+    r = make_client(store, consent_version="7").get("/privacy")
+    assert "{{CONSENT_VERSION}}" not in r.text and "Version 7" in r.text

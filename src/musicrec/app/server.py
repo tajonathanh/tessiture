@@ -1,6 +1,7 @@
 """The public web app: consent, playlist import, recommendations and study logging.
 
-Privacy rules enforced here: nothing is stored without a valid consent cookie (`uid`, a user that still exists);
+Privacy rules enforced here: nothing is stored without a valid consent cookie (`uid`, a user that still exists
+and agreed to the current notice version);
 client IPs are only used in memory as rate-limit keys and never logged or stored; responses never reveal which
 team picked a track."""
 
@@ -35,7 +36,7 @@ from musicrec.app.store import Store
 STATIC = Path(__file__).parent / "static"
 COOKIE = "uid"
 COOKIE_MAX_AGE = 400 * 24 * 3600
-LIMITS = {"import": 10, "recommend": 20, "events": 120, "consent": 10, "survey": 10}
+LIMITS = {"import": 10, "recommend": 20, "events": 120, "consent": 10, "survey": 10, "status": 60}
 TEAMS = {"cooc", "cooc_b", "als"}
 PHASES = {"aa", "study"}
 UPLOAD_CAP = MAX_BYTES + 64_000  # the file itself may be MAX_BYTES; leave room for multipart framing
@@ -174,7 +175,8 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
     matcher = Matcher(models.tracks)
     limiter = RateLimiter(LIMITS)
     privacy = (STATIC / "privacy.html").read_text(encoding="utf-8").replace(
-        "{{CONTACT_EMAIL}}", html.escape(settings.contact_email))
+        "{{CONTACT_EMAIL}}", html.escape(settings.contact_email)).replace(
+        "{{CONSENT_VERSION}}", html.escape(settings.consent_version))
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -196,12 +198,17 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
             return resp
         # only API calls look the cookie up: pages and static files never touch the database
         raw, uid, stale = (request.cookies.get(COOKIE) if api else None), None, False
+        request.state.outdated_uid = None
         if raw is not None:
-            if _valid_uuid(raw) and await run_in_threadpool(store.user_exists, raw):
+            version = await run_in_threadpool(store.consent_version_of, raw) if _valid_uuid(raw) else None
+            if version is None:
+                stale = True  # deleted, purged or forged: no consent
+            elif version == settings.consent_version:
                 uid = raw
                 await run_in_threadpool(store.touch, uid)
             else:
-                stale = True  # deleted, purged or forged: no consent
+                # agreed to an older notice: not consent now; kept so agreeing again keeps the same user
+                request.state.outdated_uid = raw
         request.state.uid = uid
         resp = await call_next(request)
         if stale and not any(h.startswith(f"{COOKIE}=") for h in resp.headers.getlist("set-cookie")):
@@ -229,14 +236,33 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
         if (r := limited(request, "consent")) is not None:
             return r
         uid = request.state.uid
-        if uid is None:
+        if uid is None and request.state.outdated_uid is not None:
+            uid = request.state.outdated_uid
+            await run_in_threadpool(store.reconsent, uid, settings.consent_version)
+        elif uid is None:
             body = await _read_capped(request, 4096)
             data = _json(body) if body else None
             ref = data.get("ref") if isinstance(data, dict) else None
             cohort = "invited" if isinstance(ref, str) and ref.strip() else "public"
             uid = await run_in_threadpool(store.create_user, cohort, settings.consent_version)
-        resp = JSONResponse({"consented": True})
+        resp = JSONResponse({"consented": True, "consent_version": settings.consent_version})
         set_cookie(resp, uid)
+        return resp
+
+    @app.get("/api/status")
+    def status(request: Request):
+        if (r := limited(request, "status")) is not None:
+            return r
+        return {"consent_version": settings.consent_version, "consented": request.state.uid is not None}
+
+    @app.post("/api/decline")
+    def decline(request: Request):
+        """"Use without logging": withdraws consent by dropping the cookie. Stored data is kept (DELETE /api/me
+        erases it)."""
+        if (r := limited(request, "consent")) is not None:
+            return r
+        resp = JSONResponse({"consented": False})
+        clear_cookie(resp)
         return resp
 
     @app.post("/api/import")

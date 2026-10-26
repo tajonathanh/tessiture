@@ -1,7 +1,12 @@
 """Static checks on the page files (Apple terms, privacy notice, no preview URLs in storage, CSP-safe markup)."""
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 STATIC = Path(__file__).resolve().parents[1] / "src" / "musicrec" / "app" / "static"
 
@@ -41,3 +46,55 @@ def test_app_js_never_uses_innerhtml_or_sendbeacon():
     js = _read("app.js")
     assert "innerHTML" not in js
     assert "sendBeacon" not in js
+
+
+def test_consent_is_versioned_and_decline_tells_server():
+    js = _read("app.js")
+    assert "/api/status" in js and "/api/decline" in js
+    assert '"agreed:"' in js and '"declined:"' in js
+
+
+def test_progress_reported_before_flush_on_leave():
+    js = _read("app.js")
+    assert re.search(r'visibilitychange".*?reportProgress\(\);\s*flush\(\)', js, re.S)
+    assert re.search(r'"pagehide".*?reportProgress\(\);\s*flush\(\)', js, re.S)
+
+
+def _matcher_js() -> str:
+    m = re.search(r"// <itunes-match>(.*?)// </itunes-match>", _read("app.js"), re.S)
+    assert m, "matcher block markers missing"
+    return m.group(1)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_itunes_result_must_match_slot_artist():
+    cases = {
+        # slot artist, iTunes results -> expected index of accepted result (or null)
+        "plain": (["radiohead", "let down"], [{"artistName": "Radiohead", "trackName": "Let Down"}], 0),
+        "accents": (["beyonce", "halo"], [{"artistName": "Beyoncé", "trackName": "Halo"}], 0),
+        "skips wrong artist": (["daft punk", "one more time"],
+                               [{"artistName": "Some Cover Band", "trackName": "One More Time"},
+                                {"artistName": "Daft Punk", "trackName": "One More Time"}], 1),
+        "feat": (["stromae", "alors on danse"], [{"artistName": "Stromae feat. Kanye West", "trackName": "Alors on danse"}], 0),
+        "first of several": (["simon", "the boxer"], [{"artistName": "Simon & Garfunkel", "trackName": "The Boxer"}], 0),
+        "comma list": (["drake", "x"], [{"artistName": "Drake, Future", "trackName": "x"}], 0),
+        "x collab": (["calvin harris", "y"], [{"artistName": "Calvin Harris x Dua Lipa", "trackName": "y"}], 0),
+        "none": (["radiohead", "creep"], [{"artistName": "Scala & Kolacny Brothers", "trackName": "Creep"}], None),
+        "empty": (["radiohead", "creep"], [], None),
+        "title punctuation": (["daft punk", "harder, better, faster, stronger"],
+                              [{"artistName": "Daft Punk", "trackName": "Around the World"},
+                               {"artistName": "Daft Punk", "trackName": "Harder Better Faster Stronger"}], 1),
+        "prefers same title": (["radiohead", "creep"], [{"artistName": "Radiohead", "trackName": "Karma Police"},
+                                                        {"artistName": "Radiohead", "trackName": "Creep (Acoustic)"}], 1),
+    }
+    script = _matcher_js() + "\nconst cases = " + json.dumps(cases) + """;
+const out = {};
+for (const [name, [[artist, title], results, want]] of Object.entries(cases)) {
+  const got = pickResult({artist, title}, results);
+  out[name] = got === null ? null : results.indexOf(got.result);
+}
+console.log(JSON.stringify(out));"""
+    res = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    assert res.returncode == 0, res.stderr
+    got = json.loads(res.stdout)
+    assert got == {k: v[2] for k, v in cases.items()}

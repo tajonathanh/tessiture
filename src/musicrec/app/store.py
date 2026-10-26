@@ -129,6 +129,17 @@ class Store:
         with self.engine.begin() as c:
             c.execute(users.update().where(users.c.user_id == user_id).values(last_active_at=_now()))
 
+    def consent_version_of(self, user_id: str) -> str | None:
+        """The notice version this user agreed to, or None if the user doesn't exist."""
+        with self.engine.connect() as c:
+            return c.execute(sa.select(users.c.consent_version).where(users.c.user_id == user_id)).scalar()
+
+    def reconsent(self, user_id: str, consent_version: str) -> None:
+        now = _now()
+        with self.engine.begin() as c:
+            c.execute(users.update().where(users.c.user_id == user_id)
+                      .values(consent_version=consent_version, consent_at=now, last_active_at=now))
+
     def user_exists(self, user_id: str) -> bool:
         with self.engine.connect() as c:
             return c.execute(sa.select(users.c.user_id).where(users.c.user_id == user_id)).first() is not None
