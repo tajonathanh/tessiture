@@ -55,7 +55,7 @@ class Matcher:
             r = SequenceMatcher(None, t, cand).ratio()
             if r > best_ratio or (r == best_ratio and cand < best):
                 best, best_ratio = cand, r
-        return f"{a}\t{best}" if best is not None else None
+        return f"{a}\t{best}" if best is not None and best_ratio >= FUZZY_THRESHOLD else None
 
     def knows_artist(self, artist: str) -> bool:
         key = track_key_v2(artist, "x")
