@@ -33,25 +33,33 @@ def _decode(data: bytes) -> str:
         return data.decode("cp1252", errors="replace")
 
 
-def _parse_table(lines: list[str]) -> list[tuple[str, str]] | None:
+def _parse_table(lines: list[str]):
+    """Return None if the header has no separator, else (pairs, skipped, columns).
+
+    pairs is None when no artist/title columns were found.
+    """
     header = lines[0]
-    sep = max("\t;,", key=header.count)
+    sep = max("	;,", key=header.count)
     if header.count(sep) == 0:
         return None
     rows = list(csv.reader(lines, delimiter=sep))
-    names = [c.strip().lower() for c in rows[0]]
+    columns = [c.strip() for c in rows[0]]
+    names = [c.lower() for c in columns]
     a = next((i for i, n in enumerate(names) if n in ARTIST_KEYS), None)
     t = next((i for i, n in enumerate(names) if n in TITLE_KEYS), None)
     if a is None or t is None:
-        return None
-    out = []
-    for r in rows[1:]:
+        return None, [], columns
+    out, skipped = [], []
+    for raw, r in zip(lines[1:], rows[1:]):
         if len(r) > max(a, t) and r[a].strip() and r[t].strip():
             out.append((r[a].strip(), r[t].strip()))
-    return out
+        else:
+            skipped.append(raw)
+    return out, skipped, columns
 
 
-def parse_playlist(data: bytes) -> list[tuple[str, str]]:
+def parse_playlist_detailed(data: bytes) -> tuple[list[tuple[str, str]], list[str]]:
+    """Return (pairs, skipped raw lines)."""
     if len(data) > MAX_BYTES:
         raise ImportFormatError("File too large", "size")
     lines = [ln.strip() for ln in _decode(data).splitlines() if ln.strip()]
@@ -60,18 +68,36 @@ def parse_playlist(data: bytes) -> list[tuple[str, str]]:
     if not lines:
         raise ImportFormatError("Empty input", "empty")
     table = _parse_table(lines)
-    if table:
-        return table
+    columns: list[str] | None = None
+    candidates = lines
+    if table is not None:
+        pairs, skipped, columns = table
+        if pairs:
+            return pairs, skipped
+        candidates = lines[1:]  # header (or header-only table) is not an unreadable line
     pairs, bad = [], []
-    for ln in lines:
+    for ln in candidates:
         parts = _DASH_RE.split(ln, maxsplit=1)
         if len(parts) == 2 and parts[0] and parts[1]:
             pairs.append((parts[0].strip(), parts[1].strip()))
         else:
             bad.append(ln)
-    if not pairs:
-        raise ImportFormatError("Could not read any 'Artist - Title' line", "lines", bad)
-    return pairs
+    if pairs:
+        return pairs, bad
+    if columns is not None:
+        raise ImportFormatError(
+            f"Tried a table (columns found: {', '.join(columns)}) and 'Artist - Title' lines; "
+            f"couldn't read: {'; '.join(bad[:3]) or 'no data rows'}",
+            "table+lines",
+            bad,
+        )
+    raise ImportFormatError(
+        f"Tried 'Artist - Title' lines; couldn't read: {'; '.join(bad[:3])}", "lines", bad
+    )
+
+
+def parse_playlist(data: bytes) -> list[tuple[str, str]]:
+    return parse_playlist_detailed(data)[0]
 
 
 def deezer_playlist_id(url: str) -> int:
@@ -83,14 +109,22 @@ def deezer_playlist_id(url: str) -> int:
 
 def fetch_deezer(playlist_id: int, http=requests) -> list[tuple[str, str]]:
     url = f"https://api.deezer.com/playlist/{playlist_id}/tracks"
+    unreadable = "Can't read this playlist — is it public?"
     out: list[tuple[str, str]] = []
     while url and len(out) < MAX_LINES:
         resp = http.get(url, timeout=10)
         resp.raise_for_status()
         body = resp.json()
+        if "error" in body:
+            raise ImportFormatError(unreadable, "deezer", [])
         for tr in body.get("data", []):
-            out.append((tr["artist"]["name"], tr["title"]))
+            artist = (tr.get("artist") or {}).get("name")
+            title = tr.get("title")
+            if artist and title:
+                out.append((artist, title))
         url = body.get("next")
         if url and not url.startswith("https://api.deezer.com/"):
             break
+    if not out:
+        raise ImportFormatError(unreadable, "deezer", [])
     return out[:MAX_LINES]

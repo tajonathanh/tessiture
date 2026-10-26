@@ -100,3 +100,62 @@ def test_deezer_id_parsing():
 def test_fetch_deezer_follows_pagination(fake_http):
     assert len(fetch_deezer(1, http=fake_http)) == 3
     assert len(fake_http.urls) == 2
+
+
+def test_detailed_returns_skipped_lines_line_mode():
+    from musicrec.app.importers import parse_playlist_detailed
+
+    pairs, skipped = parse_playlist_detailed(b"A - B\nC - D\njunk one\nE - F\njunk two\n")
+    assert pairs == [("A", "B"), ("C", "D"), ("E", "F")]
+    assert skipped == ["junk one", "junk two"]
+
+
+def test_detailed_returns_skipped_rows_table_mode():
+    from musicrec.app.importers import parse_playlist_detailed
+
+    pairs, skipped = parse_playlist_detailed(b"title,artist\nNude,Radiohead\n,Nobody\n")
+    assert pairs == [("Radiohead", "Nude")]
+    assert skipped == [",Nobody"]
+
+
+def test_header_only_table_names_formats_tried():
+    with pytest.raises(ImportFormatError) as e:
+        parse_playlist(b"Title,Artist\n")
+    assert "table" in str(e.value).lower()
+    assert e.value.format_tried == "table+lines"
+    assert e.value.bad_lines == []
+
+
+def test_table_without_artist_title_columns_reports_columns():
+    with pytest.raises(ImportFormatError) as e:
+        parse_playlist(b"Name,Foo\nx,y\nz,w\n")
+    assert "Name, Foo" in str(e.value)
+    assert e.value.format_tried == "table+lines"
+    assert e.value.bad_lines == ["x,y", "z,w"]
+
+
+def test_deezer_error_body_raises(fake_http):
+    class H:
+        def get(self, url, timeout=None):
+            return _Resp({"error": {"type": "DataException", "code": 800}})
+
+    with pytest.raises(ImportFormatError) as e:
+        fetch_deezer(1, http=H())
+    assert e.value.format_tried == "deezer"
+
+
+def test_deezer_skips_malformed_tracks():
+    class H:
+        def get(self, url, timeout=None):
+            return _Resp({"data": [{"title": "A", "artist": {"name": "X"}}, {"title": "B"}, {"artist": {"name": "Y"}}]})
+
+    assert fetch_deezer(1, http=H()) == [("X", "A")]
+
+
+def test_deezer_empty_playlist_raises():
+    class H:
+        def get(self, url, timeout=None):
+            return _Resp({"data": []})
+
+    with pytest.raises(ImportFormatError):
+        fetch_deezer(1, http=H())
