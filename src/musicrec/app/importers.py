@@ -69,14 +69,14 @@ def parse_playlist_detailed(data: bytes) -> tuple[list[tuple[str, str]], list[st
         raise ImportFormatError("Empty input", "empty")
     table = _parse_table(lines)
     columns: list[str] | None = None
-    candidates = lines
+    header_line = None
     if table is not None:
         pairs, skipped, columns = table
         if pairs:
             return pairs, skipped
-        candidates = lines[1:]  # header (or header-only table) is not an unreadable line
+        header_line = lines[0]
     pairs, bad = [], []
-    for ln in candidates:
+    for ln in lines:
         parts = _DASH_RE.split(ln, maxsplit=1)
         if len(parts) == 2 and parts[0] and parts[1]:
             pairs.append((parts[0].strip(), parts[1].strip()))
@@ -85,6 +85,7 @@ def parse_playlist_detailed(data: bytes) -> tuple[list[tuple[str, str]], list[st
     if pairs:
         return pairs, bad
     if columns is not None:
+        bad = [b for i, b in enumerate(bad) if not (i == 0 and b == header_line)]
         raise ImportFormatError(
             f"Tried a table (columns found: {', '.join(columns)}) and 'Artist - Title' lines; "
             f"couldn't read: {'; '.join(bad[:3]) or 'no data rows'}",

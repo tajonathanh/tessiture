@@ -159,3 +159,11 @@ def test_deezer_empty_playlist_raises():
 
     with pytest.raises(ImportFormatError):
         fetch_deezer(1, http=H())
+
+
+def test_line_mode_first_line_with_comma_not_dropped():
+    from musicrec.app.importers import parse_playlist_detailed
+
+    pairs, skipped = parse_playlist_detailed("Radiohead - Creep, live\nBjörk - Hyperballad".encode())
+    assert pairs == [("Radiohead", "Creep, live"), ("Björk", "Hyperballad")]
+    assert skipped == []
