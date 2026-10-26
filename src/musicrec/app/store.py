@@ -3,6 +3,7 @@
 All timestamps are naive UTC. `client_ts` is stored as the client sent it, as text (ISO string or epoch)."""
 
 import json
+import math
 import uuid
 from datetime import datetime, timezone
 
@@ -78,6 +79,29 @@ def _normalise_url(url: str) -> str:
     return url
 
 
+def _clean_event(e, own: set, user_id: str, now: datetime) -> dict | None:
+    """A storable row, or None if the event is malformed (it is skipped, never fatal to the batch)."""
+    if not isinstance(e, dict):
+        return None
+    eid, typ, lid, pos = e.get("event_id"), e.get("type"), e.get("list_id"), e.get("position")
+    if not (isinstance(eid, str) and eid and isinstance(typ, str) and isinstance(lid, str)):
+        return None
+    if typ not in EVENT_TYPES or lid not in own:
+        return None
+    if pos is not None and (isinstance(pos, bool) or not isinstance(pos, int)):
+        return None
+    val = e.get("value")
+    if val is not None:
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            return None
+        val = float(val)
+    ts = e.get("client_ts")
+    if ts is not None and not isinstance(ts, (str, int, float)):
+        return None
+    return {"event_id": eid, "list_id": lid, "position": pos, "user_id": user_id, "type": typ, "value": val,
+            "client_ts": None if ts is None else str(ts), "server_ts": now}
+
+
 class Store:
     def __init__(self, url: str):
         self.engine = sa.create_engine(_normalise_url(url), pool_pre_ping=True)
@@ -124,17 +148,11 @@ class Store:
             own = {r[0] for r in c.execute(sa.select(lists.c.list_id).where(lists.c.user_id == user_id))}
             now, rows, seen = _now(), [], set()
             for e in evs:
-                if e.get("type") not in EVENT_TYPES or e.get("list_id") not in own:
+                r = _clean_event(e, own, user_id, now)
+                if r is None or r["event_id"] in seen:
                     continue
-                eid = e.get("event_id")
-                if not eid or eid in seen:
-                    continue
-                seen.add(eid)
-                ts = e.get("client_ts")
-                rows.append({"event_id": str(eid), "list_id": e["list_id"], "position": e.get("position"),
-                             "user_id": user_id, "type": e["type"],
-                             "value": None if e.get("value") is None else float(e["value"]),
-                             "client_ts": None if ts is None else str(ts), "server_ts": now})
+                seen.add(r["event_id"])
+                rows.append(r)
             if not rows:
                 return 0
             # one INSERT per row so rowcount is exact on both dialects

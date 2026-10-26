@@ -132,3 +132,12 @@ def test_cli_purge_inactive(tmp_path, capsys):
     cli.main(["purge-inactive", "--db", url, "--months", "12"])
     assert "1" in capsys.readouterr().out
     assert s.export_tables()["users"]["user_id"].to_list() == [new]
+
+
+def test_malformed_events_skipped_not_fatal(store):
+    u, lid = mk_list(store)
+    bad = [ev("b1", lid, value="abc"), ev("b2", lid, type=["save"]), {**ev("b3", lid), "list_id": {"a": 1}},
+           {k: v for k, v in ev("b4", lid).items() if k != "event_id"}, ev("b5", lid, pos="x"),
+           ev("b6", lid, value=float("nan")), "junk", ev(["id"], lid)]
+    assert store.save_events(u, [ev("ok", lid, value=2.5)] + bad) == 1
+    assert store.export_tables()["events"]["event_id"].to_list() == ["ok"]
