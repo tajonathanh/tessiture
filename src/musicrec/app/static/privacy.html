@@ -2,11 +2,119 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Privacy</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Privacy notice</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<h1>Privacy</h1>
-<p>Placeholder; the full notice arrives in Task 7. Contact: {{CONTACT_EMAIL}}</p>
+<header class="topbar">
+  <a class="brand" href="/">Music picks</a>
+  <a href="#fr" lang="fr">Français</a>
+</header>
+<main class="prose">
+
+<article lang="en" id="en">
+<h1>Privacy notice</h1>
+<p class="muted">Version 1</p>
+
+<h2>Who runs this app</h2>
+<p>Music picks is a public web app run by a student researcher, as a personal research project on music recommendations. It is not run by a company and has no ads.</p>
+<p>Contact (questions, access or deletion requests): <strong>{{CONTACT_EMAIL}}</strong></p>
+
+<h2>Why data is collected</h2>
+<p>To improve and evaluate song recommendations: we compare how people react to lists made by different methods.</p>
+
+<h2>Legal basis</h2>
+<p>Your consent (GDPR art. 6(1)(a)), given with "Agree and continue". If you choose "Use without logging", the app works the same and nothing about you is stored on the server. You can withdraw consent at any time by deleting your data (see below).</p>
+
+<h2>What is stored</h2>
+<ul>
+  <li>A random identifier, kept in one cookie (<code>uid</code>) that is set only after you agree. No name, no email, no account.</li>
+  <li>The date of your consent and the version of this notice.</li>
+  <li>Whether you came through an invitation link.</li>
+  <li>The songs you add (artist and title) and how many we recognised.</li>
+  <li>The lists of songs shown to you, and the Apple Music country you chose.</li>
+  <li>Your taps on those lists (shown, play, save, unsave, skip, open in Apple Music), how many seconds of each preview you heard, with timestamps.</li>
+  <li>Your answers to the optional short questionnaire, if you fill it in.</li>
+</ul>
+<p>Your IP address is <strong>not</strong> stored or logged. It is only used in memory, for a few minutes, to limit abuse (rate limiting).</p>
+<p>Your browser also keeps, on your device only: your consent choice, your saved songs, your country choice and events waiting to be sent.</p>
+
+<h2>Where it is stored</h2>
+<p>The app is hosted by Render in its EU region (Frankfurt, Germany). The database is hosted by Neon in an EU region. Both act as processors; the data does not leave the EU for storage.</p>
+
+<h2>How long</h2>
+<p>12 months after your last activity, then your data is deleted automatically.</p>
+
+<h2>Your rights</h2>
+<ul>
+  <li><strong>Deletion</strong>: in the app, open Saved → "Delete my data". Everything linked to your identifier is erased from the server at once and your browser data is cleared.</li>
+  <li><strong>Access, rectification, portability, objection</strong>: write to the contact address above.</li>
+  <li><strong>Complaint</strong>: you can complain to the French data protection authority, the CNIL (<a href="https://www.cnil.fr" rel="noopener">www.cnil.fr</a>).</li>
+</ul>
+
+<h2>Third parties</h2>
+<ul>
+  <li><strong>Apple (iTunes)</strong>: your browser talks to Apple directly to find songs, show cover art and play 30-second previews. Apple receives these requests like any website you visit; this app does not send Apple anything about you. Previews provided courtesy of iTunes.</li>
+  <li><strong>Deezer</strong>: if you paste a Deezer playlist link, our server asks Deezer for that public playlist. Nothing about you is sent.</li>
+</ul>
+</article>
+
+<hr>
+
+<article lang="fr" id="fr">
+<h1>Politique de confidentialité</h1>
+<p class="muted">Version 1</p>
+
+<h2>Qui gère cette application</h2>
+<p>Music picks est une application web publique gérée par un étudiant, dans le cadre d'un projet de recherche personnel sur la recommandation musicale. Elle n'est pas gérée par une entreprise et ne contient pas de publicité.</p>
+<p>Contact (questions, demandes d'accès ou de suppression) : <strong>{{CONTACT_EMAIL}}</strong></p>
+
+<h2>Finalité</h2>
+<p>Améliorer et évaluer les recommandations de chansons : nous comparons les réactions aux listes produites par différentes méthodes.</p>
+
+<h2>Base légale</h2>
+<p>Votre consentement (RGPD art. 6(1)(a)), donné avec « Agree and continue ». Si vous choisissez « Use without logging », l'application fonctionne de la même façon et rien vous concernant n'est stocké sur le serveur. Vous pouvez retirer votre consentement à tout moment en supprimant vos données (voir ci-dessous).</p>
+
+<h2>Données conservées</h2>
+<ul>
+  <li>Un identifiant aléatoire, dans un seul cookie (<code>uid</code>), déposé uniquement après votre accord. Aucun nom, aucun e-mail, aucun compte.</li>
+  <li>La date de votre consentement et la version de cette notice.</li>
+  <li>Le fait d'être arrivé par un lien d'invitation.</li>
+  <li>Les chansons que vous ajoutez (artiste et titre) et le nombre de chansons reconnues.</li>
+  <li>Les listes de chansons affichées et le pays Apple Music choisi.</li>
+  <li>Vos actions sur ces listes (affichage, écoute, ajout, retrait, passer, ouverture dans Apple Music) et le nombre de secondes écoutées de chaque extrait, avec l'heure.</li>
+  <li>Vos réponses au court questionnaire facultatif, si vous le remplissez.</li>
+</ul>
+<p>Votre adresse IP n'est <strong>pas</strong> conservée ni journalisée. Elle sert uniquement en mémoire, quelques minutes, à limiter les abus.</p>
+<p>Votre navigateur garde aussi, sur votre appareil uniquement : votre choix de consentement, vos chansons sauvegardées, votre pays et les événements en attente d'envoi.</p>
+
+<h2>Lieu de stockage</h2>
+<p>L'application est hébergée par Render dans sa région UE (Francfort, Allemagne). La base de données est hébergée par Neon dans une région UE. Ce sont des sous-traitants ; les données restent stockées dans l'UE.</p>
+
+<h2>Durée de conservation</h2>
+<p>12 mois après votre dernière activité, puis suppression automatique.</p>
+
+<h2>Vos droits</h2>
+<ul>
+  <li><strong>Suppression</strong> : dans l'application, Saved → « Delete my data ». Tout ce qui est lié à votre identifiant est effacé immédiatement du serveur et les données du navigateur sont vidées.</li>
+  <li><strong>Accès, rectification, portabilité, opposition</strong> : écrivez à l'adresse de contact ci-dessus.</li>
+  <li><strong>Réclamation</strong> : vous pouvez saisir la CNIL (<a href="https://www.cnil.fr" rel="noopener">www.cnil.fr</a>).</li>
+</ul>
+
+<h2>Tiers</h2>
+<ul>
+  <li><strong>Apple (iTunes)</strong> : votre navigateur contacte directement Apple pour trouver les chansons, afficher les pochettes et lire les extraits de 30 secondes. Apple reçoit ces requêtes comme pour tout site visité ; l'application n'envoie rien vous concernant à Apple.</li>
+  <li><strong>Deezer</strong> : si vous collez un lien de playlist Deezer, notre serveur demande cette playlist publique à Deezer. Rien vous concernant n'est envoyé.</li>
+</ul>
+</article>
+
+</main>
+<footer class="footer">
+  <p>Previews provided courtesy of iTunes</p>
+  <p><a href="/">Back to the app / Retour à l'application</a></p>
+</footer>
 </body>
 </html>

@@ -534,3 +534,11 @@ def test_same_origin_requests_work(client):
     assert client.post("/api/import", data={"text": "art1 - title1"}, headers=same).status_code == 200
     assert client.post("/api/recommend", json={"songs": SONGS}, headers=same).status_code == 200
     assert client.delete("/api/me", headers=same).status_code == 204
+
+
+def test_csp_header_on_pages_and_api(client):
+    for r in (client.get("/"), client.get("/privacy"), client.get("/static/app.js"), recommend(client)):
+        csp = r.headers["content-security-policy"]
+        assert "default-src 'self'" in csp and "script-src 'self'" in csp and "frame-ancestors 'none'" in csp
+        assert "connect-src 'self' https://itunes.apple.com" in csp
+        assert "unsafe-inline" not in csp

@@ -2,11 +2,155 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Music recommender</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Music picks</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
 </head>
 <body>
-<h1>Music recommender</h1>
-<p>Placeholder page; the app UI arrives in Task 7. <a href="/privacy">Privacy</a></p>
+<header class="topbar">
+  <button type="button" class="brand" id="home-btn">Music picks</button>
+  <div class="topbar-right">
+    <label class="sr-only" for="storefront">Apple Music country</label>
+    <select id="storefront" class="storefront">
+      <option value="fr">FR</option>
+      <option value="us">US</option>
+      <option value="gb">GB</option>
+      <option value="de">DE</option>
+      <option value="es">ES</option>
+      <option value="it">IT</option>
+      <option value="ca">CA</option>
+      <option value="be">BE</option>
+      <option value="ch">CH</option>
+      <option value="nl">NL</option>
+    </select>
+    <button type="button" class="btn btn-ghost" id="saved-btn" hidden>Saved <span id="saved-count">0</span></button>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- 0. Consent -->
+<section id="screen-consent" class="screen" hidden aria-labelledby="consent-title">
+  <h1 id="consent-title">Before you start</h1>
+  <div class="notice" lang="en">
+    <p>This is a <strong>public app run by a student</strong>, used for research on music recommendations.</p>
+    <p>If you agree, we log: the songs you add, the lists we show you, your taps (play, save, skip) and how long you listen to previews.</p>
+    <p>No name, no IP address, no account. You can delete your data at any time from the Saved screen.</p>
+  </div>
+  <div class="notice" lang="fr">
+    <p>Cette application publique est gérée par un étudiant et sert à une recherche sur les recommandations musicales.</p>
+    <p>Si vous acceptez, nous enregistrons : les chansons que vous ajoutez, les listes affichées, vos actions (écoute, ajout, passer) et la durée d'écoute des extraits.</p>
+    <p>Aucun nom, aucune adresse IP, aucun compte. Vous pouvez supprimer vos données à tout moment depuis l'écran « Saved ».</p>
+  </div>
+  <p><a href="/privacy">Privacy notice / Politique de confidentialité</a></p>
+  <div class="stack">
+    <button type="button" class="btn btn-primary btn-block" id="consent-agree">Agree and continue <span class="sub" lang="fr">Accepter et continuer</span></button>
+    <button type="button" class="btn btn-secondary btn-block" id="consent-decline">Use without logging <span class="sub" lang="fr">Utiliser sans enregistrement</span></button>
+  </div>
+  <p class="status" id="consent-status" role="status" aria-live="polite"></p>
+  <p class="error" id="consent-error" role="alert" hidden></p>
+</section>
+
+<!-- 1. Add your playlist -->
+<section id="screen-import" class="screen" hidden aria-labelledby="import-title">
+  <h1 id="import-title">Add your playlist</h1>
+  <p class="muted">We suggest 20 songs that fit it, with 30-second previews.</p>
+  <div class="tabs" role="tablist" aria-label="How to add your playlist">
+    <button type="button" role="tab" class="tab" id="tab-paste" aria-controls="panel-paste" aria-selected="true">Paste / Upload</button>
+    <button type="button" role="tab" class="tab" id="tab-deezer" aria-controls="panel-deezer" aria-selected="false" tabindex="-1">Deezer link</button>
+    <button type="button" role="tab" class="tab" id="tab-search" aria-controls="panel-search" aria-selected="false" tabindex="-1">Search</button>
+  </div>
+
+  <div role="tabpanel" id="panel-paste" class="panel" aria-labelledby="tab-paste">
+    <label class="label" for="paste-text">One song per line: <span class="mono">Artist - Title</span></label>
+    <textarea id="paste-text" rows="7" placeholder="Daft Punk - One More Time&#10;Radiohead - Karma Police&#10;Stromae - Alors on danse"></textarea>
+    <button type="button" class="btn btn-primary btn-block" id="paste-go">Check these songs</button>
+    <p class="or">or</p>
+    <label class="label" for="upload-file">Upload a playlist file (.txt or .csv, max 1 MB)</label>
+    <input type="file" id="upload-file" accept=".txt,.csv,.tsv,text/plain,text/csv,text/tab-separated-values">
+    <details class="howto">
+      <summary>How do I export my playlist?</summary>
+      <ul>
+        <li><strong>Apple Music</strong> (Mac/PC): File → Library → Export Playlist, then upload the file.</li>
+        <li><strong>Spotify, YouTube Music, others</strong>: use tunemymusic.com → export to file, then upload it.</li>
+        <li><strong>Deezer</strong>: use the Deezer link tab with a public playlist.</li>
+      </ul>
+    </details>
+  </div>
+
+  <div role="tabpanel" id="panel-deezer" class="panel" aria-labelledby="tab-deezer" hidden>
+    <label class="label" for="deezer-url">Public Deezer playlist link</label>
+    <input type="url" id="deezer-url" inputmode="url" autocomplete="off" placeholder="https://www.deezer.com/playlist/123456">
+    <button type="button" class="btn btn-primary btn-block" id="deezer-go">Import from Deezer</button>
+    <p class="muted small">In Deezer: open the playlist → Share → Copy link. The playlist must be public.</p>
+  </div>
+
+  <div role="tabpanel" id="panel-search" class="panel" aria-labelledby="tab-search" hidden>
+    <form id="search-form" class="row">
+      <label class="sr-only" for="search-q">Search a song</label>
+      <input type="search" id="search-q" autocomplete="off" placeholder="Artist or song">
+      <button type="submit" class="btn btn-secondary">Search</button>
+    </form>
+    <ul id="search-results" class="list" aria-label="Search results"></ul>
+    <h2 class="h3">Your songs <span id="picked-count" class="muted">(0)</span></h2>
+    <ul id="search-picked" class="list" aria-label="Songs you picked"></ul>
+    <button type="button" class="btn btn-primary btn-block" id="search-go" disabled>Check these songs</button>
+  </div>
+
+  <p class="status" id="import-status" role="status" aria-live="polite"></p>
+  <div class="error" id="import-error" role="alert" hidden></div>
+</section>
+
+<!-- 2. Check your songs -->
+<section id="screen-check" class="screen" hidden aria-labelledby="check-title">
+  <h1 id="check-title">Check your songs</h1>
+  <p class="lead" id="check-summary"></p>
+  <div class="note" id="check-notes" hidden></div>
+  <ul id="check-list" class="list"></ul>
+  <div class="sticky-actions">
+    <button type="button" class="btn btn-primary btn-block" id="get-picks">Get picks</button>
+    <button type="button" class="btn btn-ghost btn-block" id="check-back">Back</button>
+  </div>
+  <p class="status" id="check-status" role="status" aria-live="polite"></p>
+  <p class="error" id="check-error" role="alert" hidden></p>
+</section>
+
+<!-- 3. Picks -->
+<section id="screen-picks" class="screen" hidden aria-labelledby="picks-title">
+  <h1 id="picks-title">Your 20 picks</h1>
+  <p class="banner" id="picks-banner" hidden></p>
+  <ol id="cards" class="cards"></ol>
+  <div class="stack">
+    <button type="button" class="btn btn-secondary btn-block" id="picks-saved">See saved songs</button>
+    <button type="button" class="btn btn-ghost btn-block" id="picks-new">Try another playlist</button>
+  </div>
+</section>
+
+<!-- 4. Saved -->
+<section id="screen-saved" class="screen" hidden aria-labelledby="saved-title">
+  <h1 id="saved-title">Saved songs</h1>
+  <p class="muted" id="saved-empty">Nothing saved yet. Tap the heart on a pick to keep it here.</p>
+  <ul id="saved-list" class="list"></ul>
+  <div class="stack">
+    <button type="button" class="btn btn-primary btn-block" id="copy-list">Copy as text list</button>
+    <p class="status" id="copy-status" role="status" aria-live="polite"></p>
+    <button type="button" class="btn btn-ghost btn-block" id="saved-back">Back</button>
+    <button type="button" class="btn btn-danger btn-block" id="delete-data">Delete my data</button>
+    <p class="status" id="delete-status" role="status" aria-live="polite"></p>
+  </div>
+</section>
+
+<!-- 5. Survey: shipped in a later version -->
+<section id="screen-survey" class="screen" hidden></section>
+
+</main>
+
+<footer class="footer">
+  <p>Previews provided courtesy of iTunes</p>
+  <p><a href="/privacy">Privacy / Confidentialité</a></p>
+</footer>
 </body>
 </html>

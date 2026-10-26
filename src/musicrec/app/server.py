@@ -44,7 +44,12 @@ SURVEY_CAP = 16_000
 MAX_FIELD = 300  # chars kept of an artist or title
 MAX_EVENTS = 200
 TOO_MANY = "Too many requests. Please wait a minute and try again."
-_HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"}
+# The page talks to iTunes directly (search API, artwork on mzstatic, previews on apple.com hosts); nothing inline.
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://*.mzstatic.com data:; "
+       "media-src https://*.apple.com https://*.itunes.apple.com; connect-src 'self' https://itunes.apple.com; "
+       "frame-ancestors 'none'")
+_HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+            "Content-Security-Policy": CSP}
 
 
 @dataclass
