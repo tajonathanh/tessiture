@@ -43,6 +43,6 @@ def test_matcher_exact_then_fuzzy_same_artist():
 
 
 def test_fuzzy_tie_breaks_alphabetically_regardless_of_order():
-    # "song a" and "song b" are equally similar to "song c"
-    for cat in (["x\tsong b", "x\tsong a"], ["x\tsong a", "x\tsong b"]):
-        assert Matcher(cat).match("X", "Song C") == "x\tsong a"
+    # "some long song a" and "some long song b" are equally similar to "song c"
+    for cat in (["x\tsome long song b", "x\tsome long song a"], ["x\tsome long song a", "x\tsome long song b"]):
+        assert Matcher(cat).match("X", "Some Long Song C") == "x\tsome long song a"
