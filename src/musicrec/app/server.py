@@ -1,0 +1,349 @@
+"""The public web app: consent, playlist import, recommendations and study logging.
+
+Privacy rules enforced here: nothing is stored without a valid consent cookie (`uid`, a user that still exists);
+client IPs are only used in memory as rate-limit keys and never logged or stored; responses never reveal which
+team picked a track."""
+
+import html
+import json
+import os
+import random
+import secrets
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import requests
+from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from starlette.datastructures import UploadFile
+
+from musicrec.app.artifacts import Models
+from musicrec.app.importers import (MAX_BYTES, MAX_SEEDS, ImportFormatError, deezer_playlist_id, fetch_deezer,
+                                    parse_playlist_detailed)
+from musicrec.app.lists import BANNER_POPULAR, build_list
+from musicrec.app.matching import Matcher, artist_of, track_key_v2
+from musicrec.app.ratelimit import RateLimiter
+from musicrec.app.store import Store
+
+STATIC = Path(__file__).parent / "static"
+COOKIE = "uid"
+COOKIE_MAX_AGE = 400 * 24 * 3600
+LIMITS = {"import": 10, "recommend": 20, "events": 120, "consent": 10, "survey": 10}
+TEAMS = {"cooc", "cooc_b", "als"}
+PHASES = {"aa", "study"}
+UPLOAD_CAP = MAX_BYTES + 64_000  # the file itself may be MAX_BYTES; leave room for multipart framing
+JSON_CAP = 256_000
+SURVEY_CAP = 16_000
+MAX_FIELD = 300  # chars kept of an artist or title
+MAX_EVENTS = 200
+TOO_MANY = "Too many requests. Please wait a minute and try again."
+_HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"}
+
+
+@dataclass
+class Settings:
+    database_url: str
+    artifacts_dir: str
+    phase: str = "aa"
+    teams: tuple[str, str] = ("cooc", "cooc_b")
+    consent_version: str = "1"
+    contact_email: str = ""
+    secure_cookie: bool = True
+
+    def __post_init__(self):
+        self.teams = tuple(self.teams)
+        if len(self.teams) != 2 or not set(self.teams) <= TEAMS:
+            raise ValueError(f"teams must be two of {sorted(TEAMS)}, got {self.teams!r}")
+        if self.phase not in PHASES:
+            raise ValueError(f"phase must be one of {sorted(PHASES)}, got {self.phase!r}")
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        e = os.environ
+        return cls(
+            database_url=e.get("DATABASE_URL", ""),
+            artifacts_dir=e.get("ARTIFACTS_DIR", ""),
+            phase=e.get("PHASE", "aa"),
+            teams=tuple(t.strip() for t in e.get("TEAMS", "cooc,cooc_b").split(",")),
+            consent_version=e.get("CONSENT_VERSION", "1"),
+            contact_email=e.get("CONTACT_EMAIL", ""),
+        )
+
+
+class _Event(BaseModel):
+    """One logged event. Anything that fails here is dropped on its own; the rest of the batch is kept."""
+    model_config = ConfigDict(strict=True, extra="ignore")
+    event_id: str = Field(min_length=1, max_length=64)
+    list_id: str = Field(min_length=1, max_length=64)
+    type: str = Field(min_length=1, max_length=32)
+    position: int | None = None
+    value: float | int | None = None
+    client_ts: str | None = Field(default=None, max_length=40)
+
+    @field_validator("event_id", "list_id", "type", "client_ts")
+    @classmethod
+    def _no_nul(cls, v):
+        if v is not None and "\x00" in v:
+            raise ValueError("NUL character")
+        return v
+
+
+def _err(status: int, error: str, **extra) -> JSONResponse:
+    return JSONResponse({"error": error, **extra}, status_code=status)
+
+
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+async def _read_capped(request: Request, cap: int) -> bytes | None:
+    """The request body, or None if it is larger than cap (reading stops at the cap)."""
+    cl = request.headers.get("content-length", "")
+    if cl.isdigit() and int(cl) > cap:
+        return None
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf += chunk
+        if len(buf) > cap:
+            return None
+    return bytes(buf)
+
+
+def _json(body: bytes):
+    try:
+        return json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _text(v) -> str | None:
+    if not isinstance(v, str):
+        return None
+    v = v.replace("\x00", "").strip()[:MAX_FIELD]
+    return v or None
+
+
+def _valid_uuid(v: str) -> bool:
+    if len(v) != 36:
+        return False
+    try:
+        return str(uuid.UUID(v)) == v
+    except ValueError:
+        return False
+
+
+def create_app(settings: Settings, models=None, store: Store | None = None,
+               rng_factory: Callable[[], random.Random] | None = None) -> FastAPI:
+    models = models if models is not None else Models.load(Path(settings.artifacts_dir))
+    store = store if store is not None else Store(settings.database_url)
+    store.init_schema()
+    rng_factory = rng_factory or (lambda: random.Random(secrets.randbits(64)))
+    matcher = Matcher(models.tracks)
+    limiter = RateLimiter(LIMITS)
+    privacy = (STATIC / "privacy.html").read_text(encoding="utf-8").replace(
+        "{{CONTACT_EMAIL}}", html.escape(settings.contact_email))
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    def set_cookie(resp: Response, uid: str) -> None:
+        resp.set_cookie(COOKIE, uid, max_age=COOKIE_MAX_AGE, httponly=True, samesite="lax",
+                        secure=settings.secure_cookie, path="/")
+
+    def clear_cookie(resp: Response) -> None:
+        resp.delete_cookie(COOKIE, httponly=True, samesite="lax", secure=settings.secure_cookie, path="/")
+
+    @app.middleware("http")
+    async def consent_cookie(request: Request, call_next):
+        raw, uid, stale = request.cookies.get(COOKIE), None, False
+        if raw is not None:
+            if _valid_uuid(raw) and await run_in_threadpool(store.user_exists, raw):
+                uid = raw
+                await run_in_threadpool(store.touch, uid)
+            else:
+                stale = True  # deleted, purged or forged: no consent
+        request.state.uid = uid
+        resp = await call_next(request)
+        if stale and not any(h.startswith(f"{COOKIE}=") for h in resp.headers.getlist("set-cookie")):
+            clear_cookie(resp)
+        for k, v in _HEADERS.items():
+            resp.headers.setdefault(k, v)
+        return resp
+
+    def limited(request: Request, route: str) -> JSONResponse | None:
+        key = request.state.uid or "ip:" + _client_ip(request)
+        if limiter.allow(key, route, time.monotonic()):
+            return None
+        return JSONResponse({"error": TOO_MANY}, status_code=429, headers={"Retry-After": "60"})
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/privacy", include_in_schema=False)
+    def privacy_page():
+        return HTMLResponse(privacy)
+
+    @app.post("/api/consent")
+    async def consent(request: Request):
+        if (r := limited(request, "consent")) is not None:
+            return r
+        uid = request.state.uid
+        if uid is None:
+            body = await _read_capped(request, 4096)
+            data = _json(body) if body else None
+            ref = data.get("ref") if isinstance(data, dict) else None
+            cohort = "invited" if isinstance(ref, str) and ref.strip() else "public"
+            uid = await run_in_threadpool(store.create_user, cohort, settings.consent_version)
+        resp = JSONResponse({"consented": True})
+        set_cookie(resp, uid)
+        return resp
+
+    @app.post("/api/import")
+    async def import_playlist(request: Request):
+        if (r := limited(request, "import")) is not None:
+            return r
+        body = await _read_capped(request, UPLOAD_CAP)
+        if body is None:
+            return _err(413, "File too large (max 1 MB)")
+
+        async def receive():
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        try:
+            form = await Request(request.scope, receive).form(max_files=1, max_fields=5, max_part_size=UPLOAD_CAP)
+        except Exception:
+            return _err(400, "Couldn't read the upload")
+        try:
+            skipped: list[str] = []
+            file, text, url = form.get("file"), form.get("text"), form.get("deezer_url")
+            if isinstance(file, UploadFile):
+                data = await file.read(MAX_BYTES + 1)
+            elif isinstance(text, str) and text.strip():
+                data = text.encode("utf-8")
+            elif isinstance(url, str) and url.strip():
+                data = None
+                playlist = deezer_playlist_id(url)  # refuses anything but a Deezer playlist link, before any fetch
+                try:
+                    pairs = await run_in_threadpool(fetch_deezer, playlist)
+                except (requests.RequestException, ValueError):
+                    return _err(502, "Couldn't reach Deezer. Try again later or upload a file.")
+            else:
+                return _err(400, "Send a file, some text or a Deezer playlist link")
+            if data is not None:
+                if len(data) > MAX_BYTES:
+                    return _err(413, "File too large (max 1 MB)")
+                pairs, skipped = await run_in_threadpool(parse_playlist_detailed, data)
+        except ImportFormatError as e:
+            return _err(400, str(e), format_tried=e.format_tried, bad_lines=e.bad_lines)
+        finally:
+            await form.close()
+
+        clean = [(a, t) for a, t in ((_text(a), _text(t)) for a, t in pairs) if a and t]
+        truncated = len(clean) > MAX_SEEDS
+        clean = clean[:MAX_SEEDS]
+        keys = await run_in_threadpool(lambda: [matcher.match(a, t) for a, t in clean])
+        songs = [{"artist": a, "title": t, "key": k} for (a, t), k in zip(clean, keys)]
+        return {"songs": songs, "matched": sum(k is not None for k in keys), "total": len(songs),
+                "truncated": truncated, "skipped": {"count": len(skipped), "lines": skipped[:3]}}
+
+    @app.post("/api/recommend")
+    async def recommend(request: Request):
+        if (r := limited(request, "recommend")) is not None:
+            return r
+        body = await _read_capped(request, JSON_CAP)
+        if body is None:
+            return _err(413, "Too many songs")
+        data = _json(body)
+        songs = data.get("songs") if isinstance(data, dict) else None
+        if not isinstance(songs, list):
+            return _err(400, "Expected {songs: [{artist, title}]}")
+        truncated = len(songs) > MAX_SEEDS
+        pairs = []
+        for s in songs[:MAX_SEEDS]:
+            if isinstance(s, dict) and (a := _text(s.get("artist"))) and (t := _text(s.get("title"))):
+                pairs.append((a, t))
+        sf = data.get("storefront")
+        storefront = sf.lower() if isinstance(sf, str) and len(sf) == 2 and sf.isascii() and sf.isalpha() else None
+        uid = request.state.uid
+
+        def work():
+            matched = list(dict.fromkeys(k for a, t in pairs if (k := matcher.match(a, t)) is not None))
+            artists = list(dict.fromkeys(artist_of(k) for a, t in pairs if (k := track_key_v2(a, t)) is not None))
+            built = build_list(matched, artists, models, settings.teams, rng_factory())
+            list_id = None
+            if uid is not None:
+                list_id = store.save_list(uid, settings.phase, built, len(pairs), len(matched), matched, storefront)
+            return built, list_id
+
+        built, list_id = await run_in_threadpool(work)
+        slots = []
+        for s in built.slots:
+            artist, _, title = s.track.partition("\t")
+            slots.append({"position": s.position, "artist": artist, "title": title, "reason": s.reason})
+        return {"list_id": list_id, "path": built.path, "banner": BANNER_POPULAR if built.path == "popular" else None,
+                "truncated": truncated, "slots": slots}
+
+    @app.post("/api/events", status_code=204)
+    async def log_events(request: Request):
+        # Always 204 (except 429): the browser resends batches that fail, so a 4xx here would loop forever.
+        if (r := limited(request, "events")) is not None:
+            return r
+        uid = request.state.uid
+        if uid is None:
+            return Response(status_code=204)
+        body = await _read_capped(request, JSON_CAP)
+        data = _json(body) if body is not None else None
+        items = data.get("events") if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            return Response(status_code=204)
+        good = []
+        for item in items[:MAX_EVENTS]:
+            try:
+                good.append(_Event.model_validate(item).model_dump())
+            except ValidationError:
+                continue
+        if good:
+            await run_in_threadpool(store.save_events, uid, good)
+        return Response(status_code=204)
+
+    @app.post("/api/survey", status_code=204)
+    async def survey(request: Request):
+        if (r := limited(request, "survey")) is not None:
+            return r
+        uid = request.state.uid
+        if uid is None:
+            return _err(403, "No consent: nothing was saved")
+        body = await _read_capped(request, SURVEY_CAP)
+        if body is None:
+            return _err(400, "Answers too long")
+        data = _json(body)
+        answers = data.get("answers") if isinstance(data, dict) else None
+        if not isinstance(answers, dict):
+            return _err(400, "Expected {answers: {...}}")
+        await run_in_threadpool(store.save_survey, uid, answers)
+        return Response(status_code=204)
+
+    @app.delete("/api/me", status_code=204)
+    async def delete_me(request: Request):
+        if request.state.uid is not None:
+            await run_in_threadpool(store.delete_user, request.state.uid)
+        resp = Response(status_code=204)
+        clear_cookie(resp)
+        return resp
+
+    return app
+
+
+def app_from_env() -> FastAPI:
+    """For `uvicorn --factory musicrec.app.server:app_from_env`."""
+    return create_app(Settings.from_env())

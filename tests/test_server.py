@@ -1,0 +1,446 @@
+import json
+import random
+from datetime import datetime
+
+import pytest
+import sqlalchemy as sa
+from fastapi.testclient import TestClient
+
+from musicrec import cli
+from musicrec.app import server
+from musicrec.app.importers import MAX_BYTES, MAX_SEEDS
+from musicrec.app.lists import BANNER_POPULAR
+from musicrec.app.ratelimit import RateLimiter
+from musicrec.app.server import Settings, create_app
+from musicrec.app.store import Store, users
+
+TRACKS = [f"art{i % 10}\ttitle{i}" for i in range(100)]
+SONGS = [{"artist": "art1", "title": "title1"}, {"artist": "art2", "title": "title2"}]
+
+
+class FakeModels:
+    """Fixed rankings, no artefacts. Mirrors the real Models API."""
+
+    def __init__(self):
+        self.tracks = TRACKS
+        self.artist_top = {a: [t for t in TRACKS if t.startswith(a + "\t")] for a in ("art1", "art2", "art3")}
+
+    def knows(self, track):
+        return track in TRACKS
+
+    def knows_artist(self, artist):
+        return artist in ("art1", "art2")
+
+    def rank(self, team, seeds, k):
+        base = TRACKS[:50] if team == "als" else TRACKS[40:90]
+        return [t for t in base if t not in seeds][:k]
+
+    def top_seed(self, seeds, track):
+        return seeds[-1]
+
+    def artist_rank(self, artists, k):
+        return [a for a in ["art3"] if a not in artists][:k]
+
+    def popular(self, exclude, k):
+        return [t for t in reversed(TRACKS) if t not in exclude][:k]
+
+
+@pytest.fixture
+def store(tmp_path):
+    return Store(f"sqlite:///{tmp_path / 's.db'}")  # the app must call init_schema itself
+
+
+def make_settings(**kw):
+    base = dict(database_url="unused", artifacts_dir="unused", secure_cookie=False, contact_email="me@example.org")
+    return Settings(**(base | kw))
+
+
+def make_client(store, rng_factory=lambda: random.Random(0), **kw):
+    app = create_app(make_settings(**kw), models=FakeModels(), store=store, rng_factory=rng_factory)
+    return TestClient(app)
+
+
+@pytest.fixture
+def client(store):
+    return make_client(store)
+
+
+def rows(store, table):
+    with store.engine.connect() as c:
+        return [dict(r) for r in c.execute(sa.text(f"SELECT * FROM {table}")).mappings()]
+
+
+def recommend(client, songs=SONGS, **extra):
+    return client.post("/api/recommend", json={"songs": songs, "storefront": "fr"} | extra)
+
+
+def consent(client, **body):
+    r = client.post("/api/consent", json=body)
+    assert r.status_code == 200
+    return client.cookies.get("uid")
+
+
+# --- pages ---------------------------------------------------------------------------------
+
+def test_index_and_privacy_pages(store):
+    c = make_client(store, contact_email="<a>@x.org")
+    assert c.get("/").status_code == 200
+    r = c.get("/privacy")
+    assert r.status_code == 200
+    assert "{{CONTACT_EMAIL}}" not in r.text and "&lt;a&gt;@x.org" in r.text and "<a>@x.org" not in r.text
+    assert c.get("/static/index.html").status_code == 200
+
+
+# --- consent and cookies ---------------------------------------------------------------------
+
+def test_consent_sets_cookie_and_cohort_from_ref(client, store):
+    r = client.post("/api/consent", json={"ref": "friends"})
+    assert r.status_code == 200
+    sc = r.headers["set-cookie"].lower()
+    assert "uid=" in sc and "httponly" in sc and "samesite=lax" in sc and "max-age=34560000" in sc
+    assert "secure" not in sc  # secure_cookie=False in tests
+    uid = client.cookies.get("uid")
+    other = TestClient(client.app)
+    other.post("/api/consent", json={})
+    cohorts = {r["user_id"]: r["cohort"] for r in rows(store, "users")}
+    assert cohorts[uid] == "invited" and cohorts[other.cookies.get("uid")] == "public"
+    assert {r["consent_version"] for r in rows(store, "users")} == {"1"}
+
+
+def test_secure_cookie_flag(store):
+    c = make_client(store, secure_cookie=True)
+    r = c.post("/api/consent", json={})
+    assert "secure" in r.headers["set-cookie"].lower()
+
+
+def test_consent_twice_keeps_same_user(client, store):
+    uid = consent(client)
+    assert consent(client) == uid
+    assert len(rows(store, "users")) == 1
+
+
+def test_request_with_cookie_touches_user(client, store):
+    uid = consent(client)
+    with store.engine.begin() as c:
+        c.execute(users.update().values(last_active_at=datetime(2020, 1, 1)))
+    recommend(client)
+    assert datetime.fromisoformat(str(rows(store, "users")[0]["last_active_at"])) > datetime(2021, 1, 1)
+    assert uid
+
+
+def test_unknown_uid_cookie_is_no_consent_and_cleared(client, store):
+    client.post("/api/consent", json={})
+    client.cookies.set("uid", "00000000-0000-0000-0000-000000000000")
+    r = recommend(client)
+    assert r.status_code == 200 and r.json()["list_id"] is None
+    assert rows(store, "lists") == []
+    assert 'uid=""' in r.headers.get("set-cookie", "") or "max-age=0" in r.headers.get("set-cookie", "").lower()
+
+
+def test_garbage_uid_cookie_is_no_consent(client, store):
+    client.cookies.set("uid", "x" * 5000)
+    r = recommend(client)
+    assert r.status_code == 200 and r.json()["list_id"] is None
+
+
+# --- recommend -------------------------------------------------------------------------------
+
+def test_recommend_without_consent_works_and_logs_nothing(client, store):
+    r = recommend(client)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["list_id"] is None and body["path"] == "model" and body["banner"] is None
+    assert len(body["slots"]) == 20
+    assert [s["position"] for s in body["slots"]] == list(range(20))
+    for t in ("users", "lists", "slots", "events", "survey"):
+        assert rows(store, t) == []
+
+
+def test_recommend_logged_after_consent_with_phase_and_teams(store):
+    c = make_client(store, phase="study", teams=("cooc", "als"))
+    uid = consent(c)
+    body = recommend(c).json()
+    assert body["list_id"]
+    (lst,) = rows(store, "lists")
+    assert lst["list_id"] == body["list_id"] and lst["user_id"] == uid and lst["phase"] == "study"
+    assert lst["storefront"] == "fr" and lst["n_seeds_in"] == 2 and lst["n_seeds_matched"] == 2
+    assert json.loads(lst["seeds"]) == ["art1\ttitle1", "art2\ttitle2"]
+    slots = rows(store, "slots")
+    assert len(slots) == 20
+    assert {s["source"] for s in slots} <= {"cooc", "als", "random"}
+    assert {s["source"] for s in slots} >= {"cooc", "als"}
+    by_pos = {s["position"]: s for s in slots}
+    for s in body["slots"]:
+        assert by_pos[s["position"]]["track_key"] == f"{s['artist']}\t{s['title']}"
+
+
+def test_response_never_exposes_team(store):
+    c = make_client(store, teams=("cooc", "als"))
+    consent(c)
+    r = recommend(c)
+    for s in r.json()["slots"]:
+        assert set(s) == {"position", "artist", "title", "reason"}
+    for word in ('"team', '"cooc', '"als"', '"source"', '"random"', '"A"', '"B"'):
+        assert word not in r.text
+
+
+def test_popular_path_has_banner(client):
+    body = recommend(client, songs=[{"artist": "nobody", "title": "nothing"}]).json()
+    assert body["path"] == "popular" and body["banner"] == BANNER_POPULAR and len(body["slots"]) == 20
+
+
+def test_recommend_caps_seeds(client):
+    songs = [{"artist": f"art{i % 10}", "title": f"title{i % 100}x{i}"} for i in range(MAX_SEEDS + 50)]
+    body = recommend(client, songs=songs).json()
+    assert body["truncated"] is True
+
+
+def test_recommend_rejects_non_list(client):
+    assert client.post("/api/recommend", json={"songs": "nope"}).status_code == 400
+    assert client.post("/api/recommend", content=b"not json",
+                       headers={"content-type": "application/json"}).status_code == 400
+
+
+def test_recommend_skips_malformed_songs_and_strips_nul(client):
+    songs = [{"artist": "art1", "title": "title1"}, {"artist": 5}, "x", {"artist": "a\x00b", "title": "c"}]
+    r = recommend(client, songs=songs)
+    assert r.status_code == 200 and len(r.json()["slots"]) == 20
+
+
+def test_bad_storefront_not_stored(client, store):
+    consent(client)
+    recommend(client, storefront="x" * 100)
+    assert rows(store, "lists")[0]["storefront"] is None
+
+
+def post_recommend(app):
+    return TestClient(app).post("/api/recommend", json={"songs": SONGS, "storefront": "fr"}).json()
+
+
+def test_fresh_rng_per_request(store):  # Review Focus 3
+    app = create_app(make_settings(), models=FakeModels(), store=store)  # default rng_factory
+    lists = {tuple((s["artist"], s["title"]) for s in post_recommend(app)["slots"]) for _ in range(5)}
+    assert len(lists) > 1
+
+
+def test_injected_rng_is_reproducible(store):
+    app = create_app(make_settings(), models=FakeModels(), store=store, rng_factory=lambda: random.Random(7))
+    assert post_recommend(app) == post_recommend(app)
+
+
+# --- rate limits -----------------------------------------------------------------------------
+
+def test_rate_limit_returns_429(client):
+    for _ in range(20):
+        assert recommend(client).status_code == 200
+    r = recommend(client)
+    assert r.status_code == 429 and "error" in r.json()
+
+
+def test_rate_limit_keys_by_user_then_forwarded_ip(store):
+    c = make_client(store)
+    for _ in range(20):
+        recommend(c)
+    assert recommend(c).status_code == 429
+    # another client IP (first X-Forwarded-For hop) has its own budget
+    r = c.post("/api/recommend", json={"songs": SONGS}, headers={"x-forwarded-for": "203.0.113.9, 10.0.0.1"})
+    assert r.status_code == 200
+    # a consented user is keyed by user id, not IP
+    consent(c)
+    assert recommend(c).status_code == 200
+
+
+def test_rate_limiter_sliding_window():
+    rl = RateLimiter({"r": 2})
+    assert rl.allow("k", "r", 0.0) and rl.allow("k", "r", 1.0)
+    assert not rl.allow("k", "r", 59.0)
+    assert rl.allow("other", "r", 59.0)
+    assert rl.allow("k", "r", 60.5)  # the call at t=0 left the window
+    assert not rl.allow("k", "r", 60.6)
+
+
+def test_rate_limiter_unlimited_route():
+    rl = RateLimiter({"r": 1})
+    assert all(rl.allow("k", "free", float(i)) for i in range(100))
+
+
+# --- import ----------------------------------------------------------------------------------
+
+def test_import_text(client):
+    r = client.post("/api/import", data={"text": "art1 - title1\nUnknown - Song\nnot a song line"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["songs"][0] == {"artist": "art1", "title": "title1", "key": "art1\ttitle1"}
+    assert body["songs"][1]["key"] is None
+    assert body["matched"] == 1 and body["total"] == 2 and body["truncated"] is False
+    assert body["skipped"] == {"count": 1, "lines": ["not a song line"]}
+
+
+def test_import_file(client):
+    csv = "Artist,Title\nart2,title2\n".encode()
+    r = client.post("/api/import", files={"file": ("p.csv", csv, "text/csv")})
+    assert r.status_code == 200 and r.json()["matched"] == 1
+
+
+def test_import_returns_bad_lines(client):
+    r = client.post("/api/import", data={"text": "nothing useful\nstill nothing"})
+    assert r.status_code == 400
+    body = r.json()
+    assert body["error"] and body["format_tried"] == "lines"
+    assert body["bad_lines"] == ["nothing useful", "still nothing"]
+
+
+def test_import_caps_seeds(client):
+    text = "\n".join(f"a{i} - t{i}" for i in range(MAX_SEEDS + 10))
+    body = client.post("/api/import", data={"text": text}).json()
+    assert body["truncated"] is True and len(body["songs"]) == MAX_SEEDS
+
+
+def test_upload_over_1mb_rejected(client):
+    big = b"a - b\n" * (MAX_BYTES // 6 + 1000)
+    r = client.post("/api/import", files={"file": ("p.txt", big, "text/plain")})
+    assert r.status_code == 413 and "error" in r.json()
+
+
+def test_import_without_input_is_400(client):
+    assert client.post("/api/import", data={}).status_code == 400
+
+
+def test_non_deezer_url_refused_without_fetching(client, monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("network called")
+
+    monkeypatch.setattr(server, "fetch_deezer", boom)
+    monkeypatch.setattr(server.requests, "get", boom)
+    for url in ("http://169.254.169.254/latest", "https://evil.example/deezer.com/playlist/1", "file:///etc/passwd"):
+        r = client.post("/api/import", data={"deezer_url": url})
+        assert r.status_code == 400 and r.json()["format_tried"] == "deezer"
+
+
+def test_deezer_url_fetched(client, monkeypatch):
+    seen = []
+
+    def fake(pid, http=None):
+        seen.append(pid)
+        return [("art1", "title1")]
+
+    monkeypatch.setattr(server, "fetch_deezer", fake)
+    r = client.post("/api/import", data={"deezer_url": "https://www.deezer.com/fr/playlist/123"})
+    assert r.status_code == 200 and seen == [123] and r.json()["matched"] == 1
+
+
+def test_deezer_network_error_is_502(client, monkeypatch):
+    def fail(pid, http=None):
+        raise server.requests.ConnectionError("down")
+
+    monkeypatch.setattr(server, "fetch_deezer", fail)
+    r = client.post("/api/import", data={"deezer_url": "https://www.deezer.com/playlist/1"})
+    assert r.status_code == 502 and "error" in r.json()
+
+
+def test_import_rate_limited(client):
+    for _ in range(10):
+        client.post("/api/import", data={"text": "a - b"})
+    assert client.post("/api/import", data={"text": "a - b"}).status_code == 429
+
+
+# --- events ----------------------------------------------------------------------------------
+
+def ev(eid, lid, **kw):
+    return {"event_id": eid, "list_id": lid, "position": 0, "type": "play", "client_ts": "2026-10-26T10:00:00Z"} | kw
+
+
+def test_events_without_cookie_ignored(client, store):
+    r = client.post("/api/events", json={"events": [ev("e1", "l1")]})
+    assert r.status_code == 204 and rows(store, "events") == []
+
+
+def test_events_stored_and_malformed_dropped_individually(client, store):
+    consent(client)
+    lid = recommend(client).json()["list_id"]
+    batch = [ev("e1", lid), ev("x" * 65, lid), ev("e3", lid, client_ts="t" * 41), ev("e4\x00", lid),
+             ev("e5", lid, type="pl\x00ay"), "nope", ev("e6", lid, position="1"), ev("e7", lid, value=0.5,
+                                                                                    type="play_progress")]
+    r = client.post("/api/events", json={"events": batch})
+    assert r.status_code == 204
+    assert sorted(e["event_id"] for e in rows(store, "events")) == ["e1", "e7"]
+
+
+def test_events_batch_over_200_keeps_first_200(client, store):
+    consent(client)
+    lid = recommend(client).json()["list_id"]
+    r = client.post("/api/events", json={"events": [ev(f"e{i}", lid) for i in range(250)]})
+    assert r.status_code == 204 and len(rows(store, "events")) == 200
+
+
+@pytest.mark.parametrize("body", [b"[]", b"null", b'{"events": 5}', b"garbage", b'{"x": []}'])
+def test_events_bad_body_is_204(client, body):
+    consent(client)
+    r = client.post("/api/events", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == 204
+
+
+# --- delete and survey -----------------------------------------------------------------------
+
+def test_delete_me_clears_everything(client, store):
+    uid = consent(client)
+    lid = recommend(client).json()["list_id"]
+    client.post("/api/events", json={"events": [ev("e1", lid)]})
+    assert client.post("/api/survey", json={"answers": {"q1": "yes"}}).status_code == 204
+    r = client.delete("/api/me")
+    assert r.status_code == 204
+    assert "uid=" in r.headers["set-cookie"]
+    for t in ("users", "lists", "slots", "events", "survey"):
+        assert rows(store, t) == []
+    # an old copy of the cookie is now worthless: nothing gets logged
+    client.cookies.set("uid", uid)
+    assert recommend(client).json()["list_id"] is None
+    client.post("/api/events", json={"events": [ev("e2", lid)]})
+    assert client.post("/api/survey", json={"answers": {"q": 1}}).status_code == 403
+    for t in ("users", "lists", "slots", "events", "survey"):
+        assert rows(store, t) == []
+
+
+def test_survey_requires_consent_and_object(client, store):
+    assert client.post("/api/survey", json={"answers": {"q": 1}}).status_code == 403
+    consent(client)
+    assert client.post("/api/survey", json={"answers": "nope"}).status_code == 400
+    assert client.post("/api/survey", json={"answers": {"q": "x" * 20_000}}).status_code == 400
+    assert client.post("/api/survey", json={"answers": {"q": 1}}).status_code == 204
+    assert json.loads(rows(store, "survey")[0]["answers"]) == {"q": 1}
+
+
+# --- settings and CLI ------------------------------------------------------------------------
+
+def test_settings_from_env(monkeypatch):
+    for k, v in {"DATABASE_URL": "sqlite://", "ARTIFACTS_DIR": "/a", "PHASE": "study", "TEAMS": "cooc, als",
+                 "CONSENT_VERSION": "2", "CONTACT_EMAIL": "x@y.z"}.items():
+        monkeypatch.setenv(k, v)
+    s = Settings.from_env()
+    assert (s.database_url, s.artifacts_dir, s.phase, s.teams, s.consent_version, s.contact_email) == (
+        "sqlite://", "/a", "study", ("cooc", "als"), "2", "x@y.z")
+    assert s.secure_cookie is True
+
+
+def test_settings_defaults(monkeypatch):
+    for k in ("DATABASE_URL", "ARTIFACTS_DIR", "PHASE", "TEAMS", "CONSENT_VERSION", "CONTACT_EMAIL"):
+        monkeypatch.delenv(k, raising=False)
+    s = Settings.from_env()
+    assert s.phase == "aa" and s.teams == ("cooc", "cooc_b") and s.consent_version == "1"
+
+
+def test_settings_reject_bad_teams(monkeypatch):
+    monkeypatch.setenv("TEAMS", "cooc")
+    with pytest.raises(ValueError):
+        Settings.from_env()
+
+
+def test_cli_serve(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(server, "Models", type("M", (), {"load": staticmethod(lambda d: FakeModels())}))
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(app=app, **kw))
+    cli.main(["serve", "--artifacts", str(tmp_path), "--db", f"sqlite:///{tmp_path / 'x.db'}", "--port", "8123"])
+    assert seen["port"] == 8123 and seen["access_log"] is False
+    assert TestClient(seen["app"]).post("/api/recommend", json={"songs": SONGS}).status_code == 200

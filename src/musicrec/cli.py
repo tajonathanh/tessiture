@@ -1,4 +1,4 @@
-"""musicrec download | prepare | evaluate | human-sheet | human-analyse | export-models | purge-inactive"""
+"""musicrec download | prepare | evaluate | human-sheet | human-analyse | export-models | purge-inactive | serve"""
 
 import argparse
 import json
@@ -174,6 +174,20 @@ def cmd_purge_inactive(args) -> None:
     print(f"purged {n} users inactive since before {before:%Y-%m-%d}")
 
 
+def cmd_serve(args) -> None:
+    import uvicorn
+
+    from musicrec.app.server import Settings, create_app
+
+    s = Settings.from_env()
+    s.artifacts_dir = args.artifacts or s.artifacts_dir
+    s.database_url = args.db or s.database_url
+    if not s.artifacts_dir or not s.database_url:
+        sys.exit("need --artifacts and --db (or ARTIFACTS_DIR and DATABASE_URL)")
+    # no access log: it would write client IP addresses
+    uvicorn.run(create_app(s), host=args.host, port=args.port, access_log=False)
+
+
 def main(argv: list[str] | None = None) -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(prog="musicrec")
@@ -223,6 +237,13 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--db", required=True, help="database URL (sqlite:///... or postgresql://...)")
     s.add_argument("--months", type=int, default=12)
     s.set_defaults(func=cmd_purge_inactive)
+
+    s = sub.add_parser("serve", help="run the web app")
+    s.add_argument("--artifacts", help="model artefacts directory (default: $ARTIFACTS_DIR)")
+    s.add_argument("--db", help="database URL (default: $DATABASE_URL)")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8000)
+    s.set_defaults(func=cmd_serve)
 
     args = p.parse_args(argv)
     args.func(args)
