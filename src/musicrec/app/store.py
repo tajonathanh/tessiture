@@ -88,13 +88,18 @@ def _clean_event(e, own: set, user_id: str, now: datetime) -> dict | None:
         return None
     if typ not in EVENT_TYPES or lid not in own:
         return None
-    if pos is not None and (isinstance(pos, bool) or not isinstance(pos, int)):
+    if pos is not None and (isinstance(pos, bool) or not isinstance(pos, int) or not 0 <= pos < 1000):
         return None
     val = e.get("value")
     if val is not None:
-        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
             return None
-        val = float(val)
+        try:
+            val = float(val)
+        except (OverflowError, ValueError, TypeError):
+            return None
+        if not math.isfinite(val):
+            return None
     ts = e.get("client_ts")
     if ts is not None and not isinstance(ts, (str, int, float)):
         return None

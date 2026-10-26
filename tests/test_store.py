@@ -138,6 +138,7 @@ def test_malformed_events_skipped_not_fatal(store):
     u, lid = mk_list(store)
     bad = [ev("b1", lid, value="abc"), ev("b2", lid, type=["save"]), {**ev("b3", lid), "list_id": {"a": 1}},
            {k: v for k, v in ev("b4", lid).items() if k != "event_id"}, ev("b5", lid, pos="x"),
-           ev("b6", lid, value=float("nan")), "junk", ev(["id"], lid)]
+           ev("b6", lid, value=float("nan")), "junk", ev(["id"], lid),
+           ev("b7", lid, value=10**400), ev("b8", lid, pos=10**12), ev("b9", lid, pos=-1)]
     assert store.save_events(u, [ev("ok", lid, value=2.5)] + bad) == 1
     assert store.export_tables()["events"]["event_id"].to_list() == ["ok"]
