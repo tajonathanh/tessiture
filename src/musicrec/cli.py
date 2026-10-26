@@ -1,4 +1,4 @@
-"""musicrec download | prepare | evaluate"""
+"""musicrec download | prepare | evaluate | human-sheet | human-analyse"""
 
 import argparse
 import json
@@ -13,7 +13,8 @@ from musicrec.data import listenbrainz as lb
 from musicrec.data.apple import apple_sessions
 from musicrec.data.sessionise import filter_catalogue, sessionise
 from musicrec.data.split import time_split
-from musicrec.eval.harness import evaluate
+from musicrec.eval.harness import evaluate, split_session
+from musicrec.eval.human import analyse, make_sheet
 from musicrec.eval.report import write_report
 from musicrec.models.als import ImplicitALS
 from musicrec.models.cooccurrence import CoOccurrence
@@ -105,6 +106,35 @@ def cmd_evaluate(args) -> None:
     print((out / "report.md").read_text(encoding="utf-8"))
 
 
+def cmd_human_sheet(args) -> None:
+    train = pl.read_parquet(data_dir() / "processed" / "train.parquet")
+    apple, _ = apple_sessions(Path(args.apple))
+    if apple.height < args.n:
+        sys.exit(f"only {apple.height} Apple sessions; lower --n")
+    seeds = [split_session(list(t))[0] for t in apple.sample(args.n, seed=42)["tracks"]]
+    args.models = args.model
+    model = build_models(args)[0]
+    cooc = CoOccurrence()
+    for m in (model, cooc):
+        print("fitting", m.name)
+        m.fit(train)
+    catalogue = train.select(pl.col("tracks").explode()).unique().sort("tracks")["tracks"].to_list()
+    public, key = make_sheet(seeds, {"model": model, "cooc": cooc}, catalogue, per_source=args.per_source)
+    out = Path(args.out) if args.out else RESULTS_DIR / "human" / datetime.now().strftime("%Y%m%d-%H%M%S")
+    out.mkdir(parents=True, exist_ok=True)
+    public.write_csv(out / "sheet.csv")
+    key.write_csv(out / "key.csv")
+    print(f"sheet: {out / 'sheet.csv'}  (share this; fill 'rating' with save / neutral / skip)")
+    print(f"key:   {out / 'key.csv'}  (keep this hidden until ratings are in)")
+
+
+def cmd_human_analyse(args) -> None:
+    ratings = Path(args.ratings)
+    result = analyse(ratings, Path(args.key))
+    result.write_csv(ratings.parent / "analysis.csv")
+    print(result)
+
+
 def main(argv: list[str] | None = None) -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(prog="musicrec")
@@ -128,6 +158,21 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--apple", help="path to 'Apple Music Play Activity.csv'; also scores your own sessions")
     s.add_argument("--out", default=str(RESULTS_DIR))
     s.set_defaults(func=cmd_evaluate)
+
+    s = sub.add_parser("human-sheet", help="blind listening-test sheet from your Apple sessions")
+    s.add_argument("--apple", required=True)
+    s.add_argument("--model", default="item2vec", choices=["popular", "cooc", "als", "item2vec"])
+    s.add_argument("--n", type=int, default=10, help="number of seed sessions")
+    s.add_argument("--per-source", type=int, default=5)
+    s.add_argument("--als-factors", type=int, default=256)
+    s.add_argument("--als-alpha", type=float, default=100.0)
+    s.add_argument("--out")
+    s.set_defaults(func=cmd_human_sheet)
+
+    s = sub.add_parser("human-analyse", help="save rate per source with 95% bootstrap CI")
+    s.add_argument("ratings", help="the sheet with the 'rating' column filled in (one row per rating)")
+    s.add_argument("--key", required=True)
+    s.set_defaults(func=cmd_human_analyse)
 
     args = p.parse_args(argv)
     args.func(args)

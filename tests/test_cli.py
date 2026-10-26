@@ -61,3 +61,22 @@ def test_evaluate_with_apple_history(tmp_path, monkeypatch):
     assert pl.read_csv(run / "metrics.csv")["model"].to_list() == ["cooc", "cooc (apple)"]
     md = (run / "report.md").read_text(encoding="utf-8")
     assert '"in_catalogue_share": 0.8889' in md
+
+
+def test_human_sheet_and_analyse(tmp_path, monkeypatch):
+    monkeypatch.setenv("MUSICREC_DATA", str(tmp_path / "data"))
+    (tmp_path / "data" / "raw").mkdir(parents=True)
+    synthetic_dump(tmp_path / "data" / "raw" / "listenbrainz-listens-dump-1-incremental.tar.zst")
+    cli.main(["prepare", "--now", str(T_END + DAY)])
+    csv = tmp_path / "apple.csv"
+    rows = [f"Artist,Song {i},2026-01-0{d}T10:{i:02d}:00.000Z,200000\n" for d in (1, 2) for i in range(8)]
+    csv.write_text("Artist Name,Song Name,Event Start Timestamp,Play Duration Milliseconds\n" + "".join(rows))
+
+    out = tmp_path / "human"
+    cli.main(["human-sheet", "--apple", str(csv), "--model", "cooc", "--n", "2", "--per-source", "1", "--out", str(out)])
+    sheet, key = pl.read_csv(out / "sheet.csv"), pl.read_csv(out / "key.csv")
+    assert sheet.height == 2 * 3 and "source" not in sheet.columns
+
+    sheet.with_columns(pl.lit("save").alias("rating")).write_csv(out / "ratings.csv")
+    cli.main(["human-analyse", str(out / "ratings.csv"), "--key", str(out / "key.csv")])
+    assert pl.read_csv(out / "analysis.csv")["save_rate"].to_list() == [1.0, 1.0, 1.0]
