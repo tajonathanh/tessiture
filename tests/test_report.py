@@ -46,15 +46,17 @@ class Log:
 
     def add_list(self, uid, saves_a=0, saves_b=0, *, phase="study", path="model", at=None, layout=LAYOUT,
                  save_delay=30, teams=TEAMS, seeds=(3, 2), impress=True, progress=None, server_of=None,
-                 client_of=None):
+                 client_of=None, first="A"):
         """server_of(device_ts, type) -> server_ts and client_of(device_ts, type) -> client_ts string let a
-        test move the two clocks apart (default: both equal the device clock)."""
+        test move the two clocks apart (default: both equal the device clock). Team slots form rounds of two;
+        in each round the slot of team `first` has team_first True."""
         lid = self._id("L")
         at = at or T0
         self.lists.append({"list_id": lid, "user_id": uid, "created_at": at, "phase": phase, "path": path,
                            "n_seeds_in": seeds[0], "n_seeds_matched": seeds[1], "seeds": "[]",
                            "storefront": "fr"})
         todo = {"A": saves_a, "B": saves_b}
+        n_team = 0
         for pos, c in enumerate(layout):
             if c == "R":
                 source, team = "random", None
@@ -62,8 +64,11 @@ class Log:
                 source, team = path, None
             else:
                 source, team = teams[0 if c == "A" else 1], c
+            team_first = None
+            if c in "AB":
+                team_first, n_team = c == first, n_team + 1
             self.slots.append({"list_id": lid, "position": pos, "track_key": f"t{pos}", "source": source,
-                               "team": team, "team_first": None if team is None else pos % 4 == 0,
+                               "team": team, "team_first": team_first,
                                "reason": None})
             imp = at + timedelta(seconds=pos)
             clocks = lambda ts, typ: {  # noqa: E731
@@ -276,19 +281,19 @@ def test_final_save_tie_break_parses_mixed_client_formats():
 
 # --- A/A gate ----------------------------------------------------------------------------------
 
-def aa_log(layout=LAYOUT):
+def aa_log(layout=LAYOUT, first=lambda u, k: "AB"[k % 2]):
     log = Log()
     for u in range(20):
         uid = log.user(f"u{u}")
         for k in range(10):
             log.add_list(uid, *((1, 2) if (u + k) % 2 else (2, 1)), phase="aa",
-                         at=T0 + timedelta(hours=k), layout=layout, teams=("cooc", "cooc_b"))
+                         at=T0 + timedelta(hours=k), layout=layout, teams=("cooc", "cooc_b"), first=first(u, k))
     return log
 
 
 def test_aa_gate_passes_on_clean_log():
     gate = aa_gate(aa_log().tables(), n_boot=N_BOOT)
-    assert set(gate) == {"slot_balance", "impression_balance", "win_rate", "log_completeness"}
+    assert set(gate) == {"slot_balance", "team_first", "impression_balance", "win_rate", "log_completeness"}
     assert all(ok for ok, _ in gate.values()), gate
 
 
@@ -298,6 +303,13 @@ def test_aa_gate_fails_on_unbalanced_slots():
     gate = aa_gate(aa_log(skewed).tables(), n_boot=N_BOOT)
     assert gate["slot_balance"][0] is False
     assert gate["log_completeness"][0] is True
+
+
+def test_aa_gate_fails_when_team_a_always_picks_first():
+    gate = aa_gate(aa_log(first=lambda u, k: "A").tables(), n_boot=N_BOOT)
+    ok, detail = gate["team_first"]
+    assert ok is False and "A 1800 / B 0" in detail
+    assert gate["slot_balance"][0] is True  # 9/9 slots per list: this check alone can't see it
 
 
 def test_aa_gate_fails_on_list_with_19_slots():

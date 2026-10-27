@@ -219,6 +219,10 @@ def aa_gate(tables: dict, phase: str = "aa", n_boot: int = 10_000, seed: int = 4
     team_slots = slots.filter(pl.col("team").is_not_null())
     gate = {"slot_balance": _chi_balance((team_slots["team"] == "A").sum(), (team_slots["team"] == "B").sum(),
                                          "interleaved slots")}
+    # slot_balance is 9/9 in every list by construction; the coin flip shows in who picks first each round
+    first = team_slots.filter(pl.col("team_first").fill_null(False))
+    gate["team_first"] = _chi_balance((first["team"] == "A").sum(), (first["team"] == "B").sum(),
+                                      "rounds picked first")
 
     imp = t["events"].filter(pl.col("type") == "impression")
     imp_cards = imp.join(lists, on="list_id").select(CARD).unique().join(team_slots.select(*CARD, "team"), on=CARD)
