@@ -36,3 +36,9 @@ dev = [
     "httpx>=0.28.1",
     "pytest>=9.1.1",
 ]
+
+[tool.pytest.ini_options]
+filterwarnings = [
+    # third party: Starlette's TestClient (used through fastapi.testclient) deprecates httpx; not our code
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]

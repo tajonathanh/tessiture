@@ -5,7 +5,7 @@ import sqlalchemy as sa
 
 from musicrec import cli
 from musicrec.app.lists import BuiltList, Slot
-from musicrec.app.store import Store
+from musicrec.app.store import Store, users
 
 
 @pytest.fixture
@@ -95,8 +95,8 @@ def test_no_ip_column_anywhere(store):
 
 def _age(store, user_id, days):
     with store.engine.begin() as c:
-        c.execute(sa.text("UPDATE users SET last_active_at = :t WHERE user_id = :u"),
-                  {"t": datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days), "u": user_id})
+        c.execute(users.update().where(users.c.user_id == user_id).values(
+            last_active_at=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)))
 
 
 def test_purge_inactive_removes_only_old_users(store):

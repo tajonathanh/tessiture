@@ -662,7 +662,7 @@ def test_decline_without_cookie_is_harmless(client, store):
 
 
 def test_decline_requires_json(client):
-    assert client.post("/api/decline", data="x", headers={"content-type": "text/plain"}).status_code == 403
+    assert client.post("/api/decline", content=b"x", headers={"content-type": "text/plain"}).status_code == 403
 
 
 def test_privacy_page_shows_consent_version(store):
