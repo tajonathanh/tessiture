@@ -168,6 +168,26 @@ def test_cli_purge_cohort(tmp_path, capsys):
     assert s.export_tables()["users"]["user_id"].to_list() == [keep]
 
 
+def test_cli_purge_real_participants_needs_yes(tmp_path):
+    url = f"sqlite:///{tmp_path / 'c.db'}"
+    s = Store(url)
+    s.init_schema()
+    s.create_user("public", "v1")
+    with pytest.raises(SystemExit, match="--yes"):
+        cli.main(["purge-cohort", "--db", url, "--cohort", "public"])
+    assert s.export_tables()["users"].height == 1
+    cli.main(["purge-cohort", "--db", url, "--cohort", "public", "--yes"])
+    assert s.export_tables()["users"].height == 0
+
+
+def test_cli_fetch_artifacts(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr("musicrec.app.fetch_artifacts.fetch_artifacts",
+                        lambda url, dest: seen.update(url=url, dest=str(dest)) or {"files": {"a": "x"}})
+    cli.main(["fetch-artifacts", "https://x/a.zip", str(tmp_path / "art")])
+    assert seen == {"url": "https://x/a.zip", "dest": str(tmp_path / "art")}
+
+
 def test_purge_inactive_also_removes_orphan_rows(store):
     keep, klid = mk_list(store)
     store.save_events(keep, [ev("e1", klid)])

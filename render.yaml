@@ -1,0 +1,34 @@
+services:
+  - type: web
+    name: tessiture
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: pip install uv && uv sync --frozen --no-dev && uv run --no-sync musicrec fetch-artifacts "$ARTIFACTS_URL" artifacts
+    # --no-access-log: uvicorn's access log prints client IPs; the privacy notice says none are logged
+    startCommand: uv run --no-sync uvicorn musicrec.app.server:app_from_env --factory --host 0.0.0.0 --port $PORT --no-access-log --workers 1
+    healthCheckPath: /api/status
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: DATABASE_URL        # Neon pooled URL — set in the Render dashboard, never committed
+        sync: false
+      - key: ARTIFACTS_URL       # zip of the model artefacts — set in the Render dashboard
+        sync: false
+      - key: ARTIFACTS_DIR
+        value: artifacts
+      - key: PHASE
+        value: aa
+      - key: TEAMS
+        value: cooc,cooc_b
+      - key: CONSENT_VERSION
+        value: "1"
+      - key: OPERATOR_NAME
+        value: Tessiture (a student project)
+      # CONTACT_EMAIL deliberately unset: preview mode (the app works, nobody can consent, nothing is logged)
+      - key: OPENBLAS_NUM_THREADS   # keeps memory under the 512 MB free instance
+        value: "1"
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: MKL_NUM_THREADS
+        value: "1"
