@@ -61,7 +61,7 @@ Assumptions, all of them guesses made before any data:
 | 20 | 0.64 | 0.88 | 0.96 |
 | 40 | 0.91 | 0.99 | 1.00 |
 
-**Target N (conservative scenario, smallest total lists with power of at least 0.8): 60 users x 5 lists = 300 lists, power 0.92. Expected decisive lists T = 300 x 0.6 = 180.** The fewer-user alternative is 20 users x 20 lists = 400 lists (T = 240), power 0.81. The extended grid (40 and 60 users, 60 and 80 users) was needed because the conservative scenario does not reach 0.8 below 20 x 20.
+**Target N (conservative scenario, smallest total lists with power of at least 0.8): 60 users x 5 lists = 300 lists, power 0.92. Expected decisive lists T = 300 x 0.6 = 180.** The fewer-user alternative is 20 users x 20 lists = 400 lists (T = 240), power 0.81. The grid was extended to 60 and 80 users because the conservative scenario does not reach 0.8 below 20 x 20.
 
 For reference, spec 8.2 gives rough decisive-list counts for 80% power under a binomial model without user clustering: about 85 at 65%, about 190 at 60%, about 780 at 55%. The clustered, conservative simulation needs about 180 at 65%. A true ALS win rate of 60% or lower will most likely end inconclusive at T, and the prediction above is that ALS is at or below 50%.
 
