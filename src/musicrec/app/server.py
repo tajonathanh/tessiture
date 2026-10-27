@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import random
+import re
 import secrets
 import time
 import uuid
@@ -54,6 +55,8 @@ TOO_MANY = "Too many requests. Please wait a minute and try again."
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://*.mzstatic.com data:; "
        "media-src https://*.apple.com https://*.itunes.apple.com; connect-src 'self' https://itunes.apple.com; "
        "frame-ancestors 'none'")
+# NUL and lone UTF-16 surrogates (JSON "\ud800" escapes) can't be stored as text by Postgres
+_BAD_CHARS = re.compile("[\x00\ud800-\udfff]")
 _HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
             "Content-Security-Policy": CSP}
 
@@ -116,8 +119,8 @@ class _Event(BaseModel):
     @field_validator("event_id", "list_id", "type", "client_ts")
     @classmethod
     def _no_nul(cls, v):
-        if v is not None and "\x00" in v:
-            raise ValueError("NUL character")
+        if v is not None and _BAD_CHARS.search(v):
+            raise ValueError("NUL character or lone surrogate")
         return v
 
 
@@ -173,8 +176,24 @@ def _json(body: bytes):
 def _text(v) -> str | None:
     if not isinstance(v, str):
         return None
-    v = v.replace("\x00", "").strip()[:MAX_FIELD]
+    v = _BAD_CHARS.sub("", v).strip()[:MAX_FIELD]
     return v or None
+
+
+def _has_bad_chars(obj) -> bool:
+    """True if any string (key or value) anywhere in a parsed JSON value has NUL or a lone surrogate."""
+    todo = [obj]
+    while todo:  # iterative: nesting depth is only bounded by the JSON parser
+        x = todo.pop()
+        if isinstance(x, str):
+            if _BAD_CHARS.search(x):
+                return True
+        elif isinstance(x, dict):
+            todo.extend(x.keys())
+            todo.extend(x.values())
+        elif isinstance(x, list):
+            todo.extend(x)
+    return False
 
 
 def _valid_uuid(v: str) -> bool:
@@ -414,6 +433,8 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
         answers = data.get("answers") if isinstance(data, dict) else None
         if not isinstance(answers, dict):
             return _err(400, "Expected {answers: {...}}")
+        if _has_bad_chars(answers):
+            return _err(400, "Answers contain invalid characters")
         await run_in_threadpool(store.save_survey, uid, answers)
         return Response(status_code=204)
 

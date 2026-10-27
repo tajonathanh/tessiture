@@ -764,3 +764,29 @@ def test_purge_on_start_from_env(prod_env, monkeypatch):
     _old_user(old_store)
     server.app_from_env()
     assert rows(old_store, "users") == []
+
+
+# --- lone UTF-16 surrogates are refused like NUL (Postgres can't store them) --------------------
+
+def _post_raw(client, path, obj):
+    # json.dumps escapes a lone surrogate as \udXXX, which json.loads turns back into one
+    return client.post(path, content=json.dumps(obj).encode(), headers={"content-type": "application/json"})
+
+
+def test_lone_surrogates_dropped_from_events_songs_and_survey(client, store):
+    consent(client)
+    lid = recommend(client).json()["list_id"]
+    batch = [ev("e1", lid), ev("e2\ud800", lid), ev("e3", lid, client_ts="2026\udfff"), ev("e4", lid, type="pl\udc00")]
+    assert _post_raw(client, "/api/events", {"events": batch}).status_code == 204
+    assert [e["event_id"] for e in rows(store, "events")] == ["e1"]
+
+    songs = [{"artist": "art1\ud800", "title": "title1"}, {"artist": "art2", "title": "title2"}]
+    r = _post_raw(client, "/api/recommend", {"songs": songs, "log": True})
+    assert r.status_code == 200
+    seeds = json.loads(rows(store, "lists")[-1]["seeds"])
+    assert all(not any(0xD800 <= ord(ch) <= 0xDFFF for ch in s) for s in seeds)
+
+    for answers in ({"q": "ok\ud800"}, {"q\udbff": 1}, {"q": ["a", {"b": "\udc00"}]}):
+        assert _post_raw(client, "/api/survey", {"answers": answers}).status_code == 400
+    assert rows(store, "survey") == []
+    assert _post_raw(client, "/api/survey", {"answers": {"q": "fine é"}}).status_code == 204
