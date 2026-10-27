@@ -257,6 +257,8 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
             clear_cookie(resp)
         for k, v in _HEADERS.items():
             resp.headers.setdefault(k, v)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            resp.headers["Cache-Control"] = "no-cache"  # revalidate (ETag) so a deploy's new app.js is picked up
         return resp
 
     def limited(request: Request, route: str) -> JSONResponse | None:

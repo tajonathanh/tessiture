@@ -790,3 +790,9 @@ def test_lone_surrogates_dropped_from_events_songs_and_survey(client, store):
         assert _post_raw(client, "/api/survey", {"answers": answers}).status_code == 400
     assert rows(store, "survey") == []
     assert _post_raw(client, "/api/survey", {"answers": {"q": "fine é"}}).status_code == 204
+
+
+def test_page_and_static_files_revalidate_after_a_deploy(client):
+    for path in ("/", "/static/app.js", "/static/app.css", "/static/index.html"):
+        r = client.get(path)
+        assert r.status_code == 200 and r.headers.get("cache-control") == "no-cache", path
