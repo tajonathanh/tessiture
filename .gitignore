@@ -3,3 +3,7 @@ __pycache__/
 results/*/
 .superpowers/
 *.egg-info/
+.env
+.env.*
+.neon
+node_modules/

@@ -108,9 +108,18 @@ def _clean_event(e, own: set, user_id: str, now: datetime) -> dict | None:
             "client_ts": None if ts is None else str(ts), "server_ts": now}
 
 
+def _engine_kwargs(url: str) -> dict:
+    kw = {"pool_pre_ping": True}
+    if url.startswith("postgresql"):
+        # Neon's pooled URL is PgBouncer in transaction mode: psycopg's auto-prepared statements break there
+        kw["connect_args"] = {"prepare_threshold": None}
+    return kw
+
+
 class Store:
     def __init__(self, url: str):
-        self.engine = sa.create_engine(_normalise_url(url), pool_pre_ping=True)
+        url = _normalise_url(url)
+        self.engine = sa.create_engine(url, **_engine_kwargs(url))
         self._insert = postgresql.insert if self.engine.dialect.name == "postgresql" else sqlite.insert
 
     def init_schema(self) -> None:

@@ -182,3 +182,10 @@ def test_purge_inactive_also_removes_orphan_rows(store):
     assert t["users"]["user_id"].to_list() == [keep]
     assert t["lists"]["list_id"].to_list() == [klid] and set(t["slots"]["list_id"].to_list()) == {klid}
     assert t["events"]["event_id"].to_list() == ["e1"] and t["survey"].height == 0
+
+
+def test_postgres_engine_disables_prepared_statements():
+    # Neon's pooled URL goes through PgBouncer in transaction mode, which breaks psycopg's auto-prepare
+    from musicrec.app.store import _engine_kwargs
+    assert _engine_kwargs("postgresql+psycopg://u:p@h/db")["connect_args"] == {"prepare_threshold": None}
+    assert "connect_args" not in _engine_kwargs("sqlite:///x.db")
