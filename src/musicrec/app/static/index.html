@@ -7,14 +7,16 @@
 <title>which one?</title>
 <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css">
+<script src="/static/i18n.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
 <header class="topbar">
   <button type="button" class="brand" id="home-btn"><img class="brand-logo" src="/static/logo.svg" alt="" width="32" height="32">which one?</button>
   <div class="topbar-right">
-    <label class="sr-only" for="storefront">Apple Music country</label>
-    <select id="storefront" class="storefront">
+    <button type="button" class="btn btn-ghost lang-btn" id="lang-btn" lang="fr" data-i18n="lang.switch">Français</button>
+    <label class="sf-label" for="storefront"><span aria-hidden="true">♪</span><span class="sf-text" data-i18n="sf.label">Apple Music</span></label>
+    <select id="storefront" class="storefront" aria-label="Apple Music country" data-i18n-aria-label="sf.aria">
       <option value="fr">FR</option>
       <option value="us">US</option>
       <option value="gb">GB</option>
@@ -26,16 +28,16 @@
       <option value="ch">CH</option>
       <option value="nl">NL</option>
     </select>
-    <button type="button" class="btn btn-ghost" id="saved-btn" hidden>Saved <span id="saved-count">0</span></button>
+    <button type="button" class="btn btn-ghost" id="saved-btn" hidden><span data-i18n="saved.btn">Saved</span> <span id="saved-count">0</span></button>
   </div>
 </header>
 
 <main id="main">
-<p class="status" id="boot-status" role="status" aria-live="polite">Loading…</p>
+<p class="status" id="boot-status" role="status" aria-live="polite" data-i18n="boot.loading">Loading…</p>
 
 <!-- 0. Consent -->
 <section id="screen-consent" class="screen" hidden aria-labelledby="consent-title">
-  <h1 id="consent-title">Before you start</h1>
+  <h1 id="consent-title" data-i18n="consent.title">Before you start</h1>
   <div class="notice" lang="en">
     <p>This is a <strong>public app run by a student</strong>, used for research on music recommendations.</p>
     <p>If you agree, we log: the songs you add, the lists we show you, your taps (play, save, skip) and how long you listen to previews.</p>
@@ -44,13 +46,13 @@
   <div class="notice" lang="fr">
     <p>Cette application publique est gérée par un étudiant et sert à une recherche sur les recommandations musicales.</p>
     <p>Si vous acceptez, nous enregistrons : les chansons que vous ajoutez, les listes affichées, vos actions (écoute, ajout, passer) et la durée d'écoute des extraits.</p>
-    <p>Aucun nom, aucune adresse IP, aucun compte. Vous pouvez supprimer vos données à tout moment depuis l'écran « Saved ».</p>
+    <p>Aucun nom, aucune adresse IP, aucun compte. Vous pouvez supprimer vos données à tout moment depuis l'écran « Favoris ».</p>
   </div>
-  <p><a href="/privacy">Privacy notice / Politique de confidentialité</a></p>
+  <p><a href="/privacy" class="privacy-link" data-i18n="consent.privacy">Privacy notice</a></p>
   <div class="stack">
-    <button type="button" class="btn btn-primary btn-block" id="consent-agree">Agree and continue <span class="sub" lang="fr">Accepter et continuer</span></button>
-    <button type="button" class="btn btn-secondary btn-block" id="consent-decline">Use without logging <span class="sub" lang="fr">Utiliser sans enregistrement</span></button>
-    <button type="button" class="btn btn-ghost btn-block" id="consent-delete">Delete data from an earlier visit <span class="sub" lang="fr">Supprimer mes données</span></button>
+    <button type="button" class="btn btn-primary btn-block" id="consent-agree" data-i18n="consent.agree">Agree and continue</button>
+    <button type="button" class="btn btn-secondary btn-block" id="consent-decline" data-i18n="consent.decline">Use without logging</button>
+    <button type="button" class="btn btn-ghost btn-block" id="consent-delete" data-i18n="consent.delete">Delete data from an earlier visit</button>
   </div>
   <p class="status" id="consent-status" role="status" aria-live="polite"></p>
   <p class="error" id="consent-error" role="alert" hidden></p>
@@ -58,48 +60,48 @@
 
 <!-- 1. Add your playlist -->
 <section id="screen-import" class="screen" hidden aria-labelledby="import-title">
-  <h1 id="import-title">Add your playlist</h1>
-  <p class="muted">We suggest 20 songs that fit it, with 30-second previews.</p>
-  <div class="tabs" role="tablist" aria-label="How to add your playlist">
-    <button type="button" role="tab" class="tab" id="tab-paste" aria-controls="panel-paste" aria-selected="true">Paste / Upload</button>
-    <button type="button" role="tab" class="tab" id="tab-deezer" aria-controls="panel-deezer" aria-selected="false" tabindex="-1">Deezer link</button>
-    <button type="button" role="tab" class="tab" id="tab-search" aria-controls="panel-search" aria-selected="false" tabindex="-1">Search</button>
+  <h1 id="import-title" data-i18n="import.title">Add your playlist</h1>
+  <p class="muted" data-i18n="import.lead">We suggest 20 songs that fit it, with 30-second previews.</p>
+  <div class="tabs" role="tablist" aria-label="How to add your playlist" data-i18n-aria-label="import.tabs">
+    <button type="button" role="tab" class="tab" id="tab-paste" aria-controls="panel-paste" aria-selected="true" data-i18n="tab.paste">Paste / Upload</button>
+    <button type="button" role="tab" class="tab" id="tab-deezer" aria-controls="panel-deezer" aria-selected="false" tabindex="-1" data-i18n="tab.deezer">Deezer link</button>
+    <button type="button" role="tab" class="tab" id="tab-search" aria-controls="panel-search" aria-selected="false" tabindex="-1" data-i18n="tab.search">Search</button>
   </div>
 
   <div role="tabpanel" id="panel-paste" class="panel" aria-labelledby="tab-paste">
-    <label class="label" for="paste-text">One song per line: <span class="mono">Artist - Title</span></label>
+    <label class="label" for="paste-text"><span data-i18n="paste.label">One song per line:</span> <span class="mono" data-i18n="paste.format">Artist - Title</span></label>
     <textarea id="paste-text" rows="7" placeholder="Daft Punk - One More Time&#10;Radiohead - Karma Police&#10;Stromae - Alors on danse"></textarea>
-    <button type="button" class="btn btn-primary btn-block" id="paste-go">Check these songs</button>
-    <p class="or">or</p>
-    <label class="label" for="upload-file">Upload a playlist file (.txt or .csv, max 1 MB)</label>
+    <button type="button" class="btn btn-primary btn-block" id="paste-go" data-i18n="paste.go">Check these songs</button>
+    <p class="or" data-i18n="or">or</p>
+    <label class="label" for="upload-file" data-i18n="upload.label">Upload a playlist file (.txt or .csv, max 1 MB)</label>
     <input type="file" id="upload-file" accept=".txt,.csv,.tsv,text/plain,text/csv,text/tab-separated-values">
     <details class="howto">
-      <summary>How do I export my playlist?</summary>
+      <summary data-i18n="howto.summary">How do I export my playlist?</summary>
       <ul>
-        <li><strong>Apple Music</strong> (Mac/PC): File → Library → Export Playlist, then upload the file.</li>
-        <li><strong>Spotify, YouTube Music, others</strong>: use tunemymusic.com → export to file, then upload it.</li>
-        <li><strong>Deezer</strong>: use the Deezer link tab with a public playlist.</li>
+        <li><strong>Apple Music</strong> <span data-i18n="howto.apple">(Mac/PC): File → Library → Export Playlist, then upload the file.</span></li>
+        <li><strong data-i18n="howto.others.name">Spotify, YouTube Music, others</strong><span data-i18n="howto.others">: use tunemymusic.com → export to file, then upload it.</span></li>
+        <li><strong>Deezer</strong><span data-i18n="howto.deezer">: use the Deezer link tab with a public playlist.</span></li>
       </ul>
     </details>
   </div>
 
   <div role="tabpanel" id="panel-deezer" class="panel" aria-labelledby="tab-deezer" hidden>
-    <label class="label" for="deezer-url">Public Deezer playlist link</label>
+    <label class="label" for="deezer-url" data-i18n="deezer.label">Public Deezer playlist link</label>
     <input type="url" id="deezer-url" inputmode="url" autocomplete="off" placeholder="https://www.deezer.com/playlist/123456">
-    <button type="button" class="btn btn-primary btn-block" id="deezer-go">Import from Deezer</button>
-    <p class="muted small">In Deezer: open the playlist → Share → Copy link. The playlist must be public.</p>
+    <button type="button" class="btn btn-primary btn-block" id="deezer-go" data-i18n="deezer.go">Import from Deezer</button>
+    <p class="muted small" data-i18n="deezer.help">In Deezer: open the playlist → Share → Copy link. The playlist must be public.</p>
   </div>
 
   <div role="tabpanel" id="panel-search" class="panel" aria-labelledby="tab-search" hidden>
     <form id="search-form" class="row">
-      <label class="sr-only" for="search-q">Search a song</label>
-      <input type="search" id="search-q" autocomplete="off" placeholder="Artist or song">
-      <button type="submit" class="btn btn-secondary">Search</button>
+      <label class="sr-only" for="search-q" data-i18n="search.label">Search a song</label>
+      <input type="search" id="search-q" autocomplete="off" placeholder="Artist or song" data-i18n-placeholder="search.placeholder">
+      <button type="submit" class="btn btn-secondary" data-i18n="search.btn">Search</button>
     </form>
-    <ul id="search-results" class="list" aria-label="Search results"></ul>
-    <h2 class="h3">Your songs <span id="picked-count" class="muted">(0)</span></h2>
-    <ul id="search-picked" class="list" aria-label="Songs you picked"></ul>
-    <button type="button" class="btn btn-primary btn-block" id="search-go" disabled>Check these songs</button>
+    <ul id="search-results" class="list" aria-label="Search results" data-i18n-aria-label="search.results"></ul>
+    <h2 class="h3"><span data-i18n="search.yours">Your songs</span> <span id="picked-count" class="muted">(0)</span></h2>
+    <ul id="search-picked" class="list" aria-label="Songs you picked" data-i18n-aria-label="search.picked"></ul>
+    <button type="button" class="btn btn-primary btn-block" id="search-go" disabled data-i18n="paste.go">Check these songs</button>
   </div>
 
   <p class="status" id="import-status" role="status" aria-live="polite"></p>
@@ -108,13 +110,13 @@
 
 <!-- 2. Check your songs -->
 <section id="screen-check" class="screen" hidden aria-labelledby="check-title">
-  <h1 id="check-title">Check your songs</h1>
+  <h1 id="check-title" data-i18n="check.title">Check your songs</h1>
   <p class="lead" id="check-summary"></p>
   <div class="note" id="check-notes" hidden></div>
   <ul id="check-list" class="list"></ul>
   <div class="sticky-actions">
-    <button type="button" class="btn btn-primary btn-block" id="get-picks">Get picks</button>
-    <button type="button" class="btn btn-ghost btn-block" id="check-back">Back</button>
+    <button type="button" class="btn btn-primary btn-block" id="get-picks" data-i18n="check.go">Get picks</button>
+    <button type="button" class="btn btn-ghost btn-block" id="check-back" data-i18n="back">Back</button>
   </div>
   <p class="status" id="check-status" role="status" aria-live="polite"></p>
   <p class="error" id="check-error" role="alert" hidden></p>
@@ -122,25 +124,25 @@
 
 <!-- 3. Picks -->
 <section id="screen-picks" class="screen" hidden aria-labelledby="picks-title">
-  <h1 id="picks-title">Your 20 picks</h1>
+  <h1 id="picks-title" data-i18n="picks.title">Your 20 picks</h1>
   <p class="banner" id="picks-banner" hidden></p>
   <ol id="cards" class="cards"></ol>
   <div class="stack">
-    <button type="button" class="btn btn-secondary btn-block" id="picks-saved">See saved songs</button>
-    <button type="button" class="btn btn-ghost btn-block" id="picks-new">Try another playlist</button>
+    <button type="button" class="btn btn-secondary btn-block" id="picks-saved" data-i18n="picks.saved">See saved songs</button>
+    <button type="button" class="btn btn-ghost btn-block" id="picks-new" data-i18n="picks.new">Try another playlist</button>
   </div>
 </section>
 
 <!-- 4. Saved -->
 <section id="screen-saved" class="screen" hidden aria-labelledby="saved-title">
-  <h1 id="saved-title">Saved songs</h1>
-  <p class="muted" id="saved-empty">Nothing saved yet. Tap the heart on a pick to keep it here.</p>
+  <h1 id="saved-title" data-i18n="saved.title">Saved songs</h1>
+  <p class="muted" id="saved-empty" data-i18n="saved.empty">Nothing saved yet. Tap the heart on a pick to keep it here.</p>
   <ul id="saved-list" class="list"></ul>
   <div class="stack">
-    <button type="button" class="btn btn-primary btn-block" id="copy-list">Copy as text list</button>
+    <button type="button" class="btn btn-primary btn-block" id="copy-list" data-i18n="copy.btn">Copy as text list</button>
     <p class="status" id="copy-status" role="status" aria-live="polite"></p>
-    <button type="button" class="btn btn-ghost btn-block" id="saved-back">Back</button>
-    <button type="button" class="btn btn-danger btn-block" id="delete-data">Delete my data</button>
+    <button type="button" class="btn btn-ghost btn-block" id="saved-back" data-i18n="back">Back</button>
+    <button type="button" class="btn btn-danger btn-block" id="delete-data" data-i18n="delete.btn">Delete my data</button>
     <p class="status" id="delete-status" role="status" aria-live="polite"></p>
   </div>
 </section>
@@ -152,7 +154,7 @@
 
 <footer class="footer">
   <p>Previews provided courtesy of iTunes</p>
-  <p><a href="/privacy">Privacy / Confidentialité</a></p>
+  <p><a href="/privacy" class="privacy-link" data-i18n="footer.privacy">Privacy</a></p>
 </footer>
 </body>
 </html>

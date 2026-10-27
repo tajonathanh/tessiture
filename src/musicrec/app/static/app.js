@@ -16,7 +16,58 @@
       try { const v = JSON.parse(store.get(k)); return v ?? dflt; } catch { return dflt; }
     },
   };
-  const K_CONSENT = "consent", K_QUEUE = "eventQueue", K_SAVED = "saved", K_SF = "storefront";
+  const K_CONSENT = "consent", K_QUEUE = "eventQueue", K_SAVED = "saved", K_SF = "storefront", K_LANG = "lang";
+
+  // ---------- language (English / French; strings in i18n.js) ----------
+  const I18N = window.I18N;
+  function initialLang() {
+    const saved = store.get(K_LANG);
+    if (saved === "en" || saved === "fr") return saved;
+    for (const l of navigator.languages || [navigator.language || "en"]) {  // the browser's first en/fr choice
+      if (/^fr\b/i.test(l)) return "fr";
+      if (/^en\b/i.test(l)) return "en";
+    }
+    return "en";
+  }
+  let lang = initialLang();
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  function t(key, vars) {
+    const s = own(I18N[lang].ui, key) ? I18N[lang].ui[key] : key;
+    return vars ? s.replace(/\{(\w+)\}/g, (m, k) => (own(vars, k) ? String(vars[k]) : m)) : s;
+  }
+  function tn(key, n, vars) {  // ".one"/".other" by the language's plural rule (French: 0 and 1 are singular)
+    return t(`${key}.${new Intl.PluralRules(lang).select(n) === "one" ? "one" : "other"}`, { n, ...vars });
+  }
+  // The API's messages arrive in English; the two built from parts are matched by the format the server tried.
+  function serverText(data) {
+    if (!data || typeof data.error !== "string") return null;
+    if (lang === "fr" && data.format_tried === "lines") return t("err.unreadableLines");
+    if (lang === "fr" && data.format_tried === "table+lines") return t("err.unreadableTable");
+    return own(I18N[lang].server, data.error) ? I18N[lang].server[data.error] : data.error;
+  }
+  const REASON_PATTERNS = ["People who play {name} also play this", "Often played with {name}"];
+  function reasonText(r) {
+    if (typeof r !== "string") return r;
+    const d = I18N[lang].reasons;
+    if (own(d, r)) return d[r];
+    for (const p of REASON_PATTERNS) {
+      const [pre, post] = p.split("{name}");
+      if (r.length > pre.length + post.length && r.startsWith(pre) && r.endsWith(post)) {
+        return d[p].replace("{name}", () => r.slice(pre.length, r.length - post.length));
+      }
+    }
+    return r;
+  }
+  function applyLang() {
+    document.documentElement.lang = lang;
+    document.documentElement.dataset.ui = lang;
+    for (const e of document.querySelectorAll("[data-i18n]")) e.textContent = t(e.dataset.i18n);
+    for (const e of document.querySelectorAll("[data-i18n-placeholder]")) e.placeholder = t(e.dataset.i18nPlaceholder);
+    for (const e of document.querySelectorAll("[data-i18n-aria-label]")) e.setAttribute("aria-label", t(e.dataset.i18nAriaLabel));
+    document.getElementById("lang-btn").lang = lang === "en" ? "fr" : "en";
+    for (const a of document.querySelectorAll(".privacy-link")) a.href = lang === "fr" ? "/privacy#fr" : "/privacy";
+  }
+  applyLang();
 
   // ---------- DOM helpers ----------
   function el(tag, cls, text) {
@@ -57,7 +108,7 @@
     const box = $(id);
     box.replaceChildren(el("span", null, message));
     if (lines && lines.length) {
-      box.append(el("p", null, "Lines we couldn't read:"));
+      box.append(el("p", null, t("err.badLines")));
       const ul = el("ul");
       for (const l of lines.slice(0, 3)) ul.append(el("li", "mono", String(l)));
       box.append(ul);
@@ -105,7 +156,7 @@
         if (r === null) throw new Error("network");
         return r;
       }
-      setStatus(statusId, "Waking up the server…");
+      setStatus(statusId, t("status.waking"));
       await sleep(4000);
     }
   }
@@ -164,8 +215,7 @@
       const r = await fetchWake("/api/consent", jsonPost(ref ? { ref: ref.slice(0, 64) } : {}), "consent-status", false);
       const data = await readJson(r);
       if (r.status === 409) {  // preview mode: no contact address published yet, so the study is closed
-        showError("consent-error", "The study isn't open yet. You can use the app now without logging. / "
-          + "L'étude n'est pas encore ouverte : vous pouvez utiliser l'app sans enregistrement.");
+        showError("consent-error", t("err.studyClosed"));
         return;
       }
       if (!r.ok || !data || typeof data.consent_version !== "string") throw new Error(String(r.status));
@@ -173,7 +223,7 @@
       store.set(K_CONSENT, "agreed:" + serverVersion);
       show("import");
     } catch {
-      showError("consent-error", "Couldn't reach the server. Please try again, or use the app without logging.");
+      showError("consent-error", t("err.consentNetwork"));
     } finally {
       btn.disabled = false;
     }
@@ -212,7 +262,7 @@
     if (importing) return;
     importing = true;
     hideError("import-error");
-    setStatus("import-status", "Reading your playlist…");
+    setStatus("import-status", t("status.reading"));
     try {
       const r = await fetchWake("/api/import", { method: "POST", body: form }, "import-status", false);
       const data = await readJson(r);
@@ -221,18 +271,18 @@
         showCheck(data);
       } else {
         setStatus("import-status", "");
-        showError("import-error", (data && data.error) || `Something went wrong (${r.status}).`, data && data.bad_lines);
+        showError("import-error", serverText(data) || t("err.generic", { status: r.status }), data && data.bad_lines);
       }
     } catch {
       setStatus("import-status", "");
-      showError("import-error", "Couldn't reach the server. Check your connection and try again.");
+      showError("import-error", t("err.network"));
     } finally {
       importing = false;
     }
   }
   $("paste-go").addEventListener("click", () => {
     const text = $("paste-text").value;
-    if (!text.trim()) { showError("import-error", "Paste at least one line like: Artist - Title"); return; }
+    if (!text.trim()) { showError("import-error", t("err.pasteEmpty")); return; }
     const f = new FormData();
     f.append("text", text);
     postImport(f);
@@ -240,7 +290,7 @@
   $("upload-file").addEventListener("change", () => {
     const file = $("upload-file").files[0];
     if (!file) return;
-    if (file.size > 1000000) { showError("import-error", "File too large (max 1 MB)"); return; }
+    if (file.size > 1000000) { showError("import-error", t("err.fileTooLarge")); return; }
     const f = new FormData();
     f.append("file", file, file.name);
     postImport(f);
@@ -248,7 +298,7 @@
   });
   $("deezer-go").addEventListener("click", () => {
     const url = $("deezer-url").value.trim();
-    if (!url) { showError("import-error", "Paste a Deezer playlist link first."); return; }
+    if (!url) { showError("import-error", t("err.deezerEmpty")); return; }
     const f = new FormData();
     f.append("deezer_url", url);
     postImport(f);
@@ -285,7 +335,7 @@
       txt.append(el("div", "t", s.title), el("div", "a", s.artist));
       const rm = el("button", "icon-btn");
       rm.type = "button";
-      rm.setAttribute("aria-label", `Remove ${s.title}`);
+      rm.setAttribute("aria-label", t("remove", { title: s.title }));
       rm.append(icon("x"));
       rm.addEventListener("click", () => { picked.splice(i, 1); renderPicked(); });
       li.append(txt, rm);
@@ -294,39 +344,42 @@
     $("picked-count").textContent = `(${picked.length})`;
     $("search-go").disabled = picked.length === 0;
   }
+  const tr = t;  // the results loop below names each iTunes result `t`
   $("search-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const q = $("search-q").value.trim();
     if (!q) return;
     hideError("import-error");
-    setStatus("import-status", "Searching…");
+    setStatus("import-status", t("status.searching"));
     const ul = $("search-results");
     ul.replaceChildren();
     try {
       const results = await itunesSearch(q, 8);
-      setStatus("import-status", results.length ? "" : "No songs found.");
+      setStatus("import-status", results.length ? "" : t("status.noSongs"));
       for (const t of results) {
         if (!t.trackName || !t.artistName) continue;
         const li = el("li");
         const txt = el("div", "grow");
         txt.append(el("div", "t", t.trackName), el("div", "a", t.artistName));
-        const add = el("button", "btn btn-secondary btn-small", "Add");
+        const add = el("button", "btn btn-secondary btn-small search-add", tr("add"));
         add.type = "button";
-        add.setAttribute("aria-label", `Add ${t.trackName} by ${t.artistName}`);
+        add.dataset.title = t.trackName;
+        add.dataset.artist = t.artistName;
+        add.setAttribute("aria-label", tr("add.aria", { title: t.trackName, artist: t.artistName }));
         add.addEventListener("click", () => {
           if (!picked.some((p) => p.artist === t.artistName && p.title === t.trackName)) {
             picked.push({ artist: t.artistName, title: t.trackName });
             renderPicked();
           }
           add.disabled = true;
-          add.textContent = "Added";
+          add.textContent = tr("added");
         });
         li.append(txt, add);
         ul.append(li);
       }
     } catch {
       setStatus("import-status", "");
-      showError("import-error", "Couldn't reach Apple's search. Try again in a minute.");
+      showError("import-error", t("err.itunes"));
     }
   });
   $("search-go").addEventListener("click", () => {
@@ -343,34 +396,38 @@
   function showCheck(data) {
     songs = data.songs.slice();
     importInfo = data;
+    renderNotes();
+    renderCheck();
+    hideError("check-error");
+    show("check");
+  }
+  function renderNotes() {
     const notes = $("check-notes");
     notes.replaceChildren();
-    if (data.truncated) notes.append(el("p", null, `Only the first ${songs.length} songs are used.`));
-    const sk = data.skipped || { count: 0, lines: [] };
+    if (!importInfo) { notes.hidden = true; return; }
+    if (importInfo.truncated) notes.append(el("p", null, t("check.truncated", { n: importInfo.songs.length })));
+    const sk = importInfo.skipped || { count: 0, lines: [] };
     if (sk.count > 0) {
-      notes.append(el("p", null, `${sk.count} line${sk.count > 1 ? "s" : ""} skipped, for example:`));
+      notes.append(el("p", null, tn("check.skipped", sk.count)));
       const ul = el("ul");
       for (const l of (sk.lines || []).slice(0, 3)) ul.append(el("li", "mono", String(l)));
       notes.append(ul);
     }
     notes.hidden = notes.childElementCount === 0;
-    renderCheck();
-    hideError("check-error");
-    show("check");
   }
   function renderCheck() {
     const matched = songs.filter((s) => s.key).length;
-    $("check-summary").textContent = `${matched} of ${songs.length} recognised`;
+    $("check-summary").textContent = t("check.summary", { matched, total: songs.length });
     const ul = $("check-list");
     ul.replaceChildren();
     songs.forEach((s, i) => {
       const li = el("li");
       const txt = el("div", "grow");
       txt.append(el("div", "t", s.title), el("div", "a", s.artist));
-      const tag = s.key ? el("span", "tag tag-ok", "Recognised") : el("span", "tag tag-no", "Not recognised");
+      const tag = s.key ? el("span", "tag tag-ok", t("tag.ok")) : el("span", "tag tag-no", t("tag.no"));
       const rm = el("button", "icon-btn");
       rm.type = "button";
-      rm.setAttribute("aria-label", `Remove ${s.title}`);
+      rm.setAttribute("aria-label", t("remove", { title: s.title }));
       rm.append(icon("x"));
       rm.addEventListener("click", () => { songs.splice(i, 1); renderCheck(); });
       li.append(txt, tag, rm);
@@ -384,7 +441,7 @@
     const btn = $("get-picks");
     btn.disabled = true;
     hideError("check-error");
-    setStatus("check-status", "Finding your picks…");
+    setStatus("check-status", t("status.finding"));
     try {
       const body = { songs: songs.map((s) => ({ artist: s.artist, title: s.title })), storefront: storefront(),
                      log: consent() === "agreed" };
@@ -395,11 +452,11 @@
         showPicks(data);
       } else {
         setStatus("check-status", "");
-        showError("check-error", (data && data.error) || `Something went wrong (${r.status}). Please try again.`);
+        showError("check-error", serverText(data) || t("err.genericRetry", { status: r.status }));
       }
     } catch {
       setStatus("check-status", "");
-      showError("check-error", "The server didn't answer. Please try again in a minute.");
+      showError("check-error", t("err.noAnswer"));
     } finally {
       btn.disabled = songs.length === 0;
     }
@@ -470,7 +527,8 @@
   function setPlayIcon(card, isPlaying) {
     const b = card.querySelector(".play-btn");
     b.replaceChildren(icon(isPlaying ? "pause" : "play"));
-    b.setAttribute("aria-label", (isPlaying ? "Pause preview of " : "Play preview of ") + card.dataset.title);
+    b.dataset.playing = String(isPlaying);
+    b.setAttribute("aria-label", t(isPlaying ? "play.pause" : "play.play", { title: card.dataset.title }));
   }
   audio.addEventListener("pause", () => { reportProgress(); if (playing) setPlayIcon(playing.card, false); });
   audio.addEventListener("ended", () => { reportProgress(); if (playing) setPlayIcon(playing.card, false); });
@@ -511,7 +569,7 @@
         const img = card.querySelector(".art");
         img.addEventListener("error", () => { if (img.src !== m.artworkUrl100) img.src = m.artworkUrl100; }, { once: true });
         img.src = m.artworkUrl100.replace("100x100bb", "200x200bb");
-        img.alt = `Cover of ${card.dataset.title}`;
+        img.alt = t("cover", { title: card.dataset.title });
       }
       if (m.trackViewUrl) {
         const a = card.querySelector(".apple-badge");
@@ -596,19 +654,21 @@
     img.loading = "lazy";
     img.decoding = "async";
     const text = el("div", "card-text");
-    text.append(el("p", "card-title", slot.title), el("p", "card-artist", slot.artist), el("p", "card-reason", slot.reason));
+    card.dataset.reason = slot.reason || "";
+    text.append(el("p", "card-title", slot.title), el("p", "card-artist", slot.artist),
+                el("p", "card-reason", reasonText(slot.reason)));
     top.append(img, text);
 
     const actions = el("div", "card-actions");
     const playBtn = el("button", "icon-btn play-btn");
     playBtn.type = "button";
     playBtn.disabled = true;
-    playBtn.setAttribute("aria-label", "Preview loading");
+    playBtn.setAttribute("aria-label", t("play.loading"));
     playBtn.append(icon("play"));
 
     const saveBtn = el("button", "icon-btn save-btn");
     saveBtn.type = "button";
-    saveBtn.setAttribute("aria-label", "Save");
+    saveBtn.setAttribute("aria-label", t("save"));
     // every card starts unsaved, even a pick saved from an earlier list: otherwise it couldn't earn its team a
     // save in this list. Saving it again only de-duplicates it in the Saved list.
     saveBtn.setAttribute("aria-pressed", "false");
@@ -616,7 +676,7 @@
 
     const skipBtn = el("button", "icon-btn skip-btn");
     skipBtn.type = "button";
-    skipBtn.setAttribute("aria-label", "Skip");
+    skipBtn.setAttribute("aria-label", t("skip"));
     skipBtn.setAttribute("aria-pressed", "false");
     skipBtn.append(icon("x"));
 
@@ -641,7 +701,7 @@
     apple.hidden = true;
     apple.addEventListener("click", () => logEvent("open_apple", slot.position));
 
-    const noPreview = el("span", "no-preview", "No preview found");
+    const noPreview = el("span", "no-preview", t("noPreview"));
     noPreview.hidden = true;
 
     actions.append(playBtn, saveBtn, skipBtn, el("span", "spacer"), noPreview, apple);
@@ -660,7 +720,8 @@
                 slots: [], listToken: Symbol("list") };
     for (const s of data.slots) current.slots[s.position] = s;
     const banner = $("picks-banner");
-    banner.textContent = data.banner || "";
+    banner.dataset.raw = data.banner || "";
+    banner.textContent = reasonText(data.banner || "");
     banner.hidden = !data.banner;
     const ol = $("cards");
     ol.replaceChildren();
@@ -716,17 +777,17 @@
       try { document.execCommand("copy"); } catch { /* ignore */ }
       ta.remove();
     }
-    setStatus("copy-status", `Copied ${list.length} song${list.length === 1 ? "" : "s"}. Paste them anywhere.`);
+    setStatus("copy-status", tn("copied", list.length));
   });
 
   async function deleteMyData() {
-    if (!window.confirm("Delete everything this app stored about you (on the server and in this browser)?")) return;
+    if (!window.confirm(t("delete.confirm"))) return;
     try {
       const r = await fetch("/api/me", { method: "DELETE" });
       if (r.status !== 204) throw new Error(String(r.status));
     } catch {
       for (const id of ["delete-status", "consent-status"]) {
-        setStatus(id, "Couldn't reach the server, nothing was deleted. Please try again.");
+        setStatus(id, t("delete.failed"));
       }
       return;
     }
@@ -737,10 +798,40 @@
     $("cards").replaceChildren();
     show("consent");
     setStatus("delete-status", "");
-    setStatus("consent-status", "Your data was deleted. / Vos données ont été supprimées.");
+    setStatus("consent-status", t("delete.done"));
   }
   $("delete-data").addEventListener("click", deleteMyData);
   $("consent-delete").addEventListener("click", deleteMyData);
+
+  // ---------- language switch: static text, then whatever is already on screen ----------
+  function relabel() {
+    renderNotes();
+    if (!$("screen-check").hidden) renderCheck();
+    renderPicked();
+    for (const b of document.querySelectorAll(".search-add")) {
+      b.textContent = t(b.disabled ? "added" : "add");
+      b.setAttribute("aria-label", t("add.aria", { title: b.dataset.title, artist: b.dataset.artist }));
+    }
+    const banner = $("picks-banner");
+    banner.textContent = reasonText(banner.dataset.raw || "");
+    for (const card of document.querySelectorAll("#cards .card")) {
+      card.querySelector(".card-reason").textContent = reasonText(card.dataset.reason);
+      card.querySelector(".no-preview").textContent = t("noPreview");
+      card.querySelector(".save-btn").setAttribute("aria-label", t("save"));
+      card.querySelector(".skip-btn").setAttribute("aria-label", t("skip"));
+      const pb = card.querySelector(".play-btn");
+      pb.setAttribute("aria-label", pb.disabled ? t("play.loading")
+        : t(pb.dataset.playing === "true" ? "play.pause" : "play.play", { title: card.dataset.title }));
+      const img = card.querySelector(".art");
+      if (img.getAttribute("src")) img.alt = t("cover", { title: card.dataset.title });
+    }
+  }
+  $("lang-btn").addEventListener("click", () => {
+    lang = lang === "en" ? "fr" : "en";
+    store.set(K_LANG, lang);
+    applyLang();
+    relabel();
+  });
 
   // ---------- start ----------
   $("home-btn").addEventListener("click", () => {

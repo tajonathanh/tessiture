@@ -155,3 +155,49 @@ def test_apple_links_use_the_official_badge_artwork():
     assert '"/static/apple-music-badge.svg"' in js and 'alt = "Listen on Apple Music"' in js
     assert 'el("span", null, "Listen on Apple Music")' not in js
     assert (STATIC / "apple-music-badge.svg").read_bytes() == (STATIC.parents[3] / "docs" / "apple-music-badge.svg").read_bytes()
+
+
+# --- EN/FR interface -----------------------------------------------------------------------------
+
+def _strings() -> dict:
+    """static/i18n.js is `window.I18N = <JSON>;` so the test can read it without a JS engine."""
+    src = _read("i18n.js")
+    body = src[src.index("window.I18N = ") + len("window.I18N = "):src.rindex(";")]
+    return json.loads(body)
+
+
+def test_i18n_has_the_same_keys_in_both_languages():
+    s = _strings()
+    assert set(s) == {"en", "fr"}
+    for group in ("ui", "server", "reasons"):
+        assert set(s["en"][group]) == set(s["fr"][group]), group
+        assert all(v.strip() for v in s["fr"][group].values()), group
+
+
+def test_every_key_the_page_and_script_use_exists():
+    ui = _strings()["en"]["ui"]
+    page, js = _read("index.html"), _read("app.js")
+    used = set(re.findall(r'data-i18n(?:-placeholder|-aria-label)?="([^"]+)"', page))
+    used |= set(re.findall(r'\bt\("([^"]+)"', js))
+    used |= {k + suffix for k in re.findall(r'\btn\("([^"]+)"', js) for suffix in (".one", ".other")}
+    assert used, "nothing translated?"
+    assert sorted(used - set(ui)) == []
+
+
+def test_every_server_message_has_a_translation():
+    from musicrec.app import importers, lists, server
+
+    server_msgs = set(_strings()["en"]["server"])
+    src = Path(server.__file__).read_text(encoding="utf-8") + Path(importers.__file__).read_text(encoding="utf-8")
+    sent = set(re.findall(r'_err\(\d+, "([^"]+)"', src)) | set(re.findall(r'ImportFormatError\("([^"]+)"', src))
+    sent |= {server.TOO_MANY, f"Too many lines (max {importers.MAX_LINES})", "Can't read this playlist — is it public?"}
+    assert sorted(sent - server_msgs) == []
+    reasons = set(_strings()["en"]["reasons"])
+    assert {lists.BANNER_POPULAR, lists.REASON_POPULAR, lists.REASON_ALS, lists.REASON_RANDOM} <= reasons
+
+
+def test_language_switch_and_country_label_in_the_top_bar():
+    page = _read("index.html")
+    assert 'id="lang-btn"' in page
+    assert page.index('src="/static/i18n.js"') < page.index('src="/static/app.js"')  # strings load first
+    assert 'class="sf-label"' in page  # the country box says what it is: Apple Music, not a language
