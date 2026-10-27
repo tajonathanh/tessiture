@@ -51,7 +51,8 @@ def store(tmp_path):
 
 
 def make_settings(**kw):
-    base = dict(database_url="unused", artifacts_dir="unused", secure_cookie=False, contact_email="me@example.org")
+    base = dict(database_url="unused", artifacts_dir="unused", secure_cookie=False, contact_email="me@example.org",
+                operator_name="Op <Name>")
     return Settings(**(base | kw))
 
 
@@ -89,6 +90,7 @@ def test_index_and_privacy_pages(store):
     r = c.get("/privacy")
     assert r.status_code == 200
     assert "{{CONTACT_EMAIL}}" not in r.text and "&lt;a&gt;@x.org" in r.text and "<a>@x.org" not in r.text
+    assert "{{OPERATOR_NAME}}" not in r.text and r.text.count("Op &lt;Name&gt;") == 2 and "<Name>" not in r.text
     assert c.get("/static/index.html").status_code == 200
 
 
@@ -422,19 +424,23 @@ def test_survey_requires_consent_and_object(client, store):
 
 # --- settings and CLI ------------------------------------------------------------------------
 
+REQUIRED_ENV = {"DATABASE_URL": "sqlite://", "ARTIFACTS_DIR": "/a", "CONTACT_EMAIL": "x@y.z", "OPERATOR_NAME": "J. T."}
+
+
 def test_settings_from_env(monkeypatch):
-    for k, v in {"DATABASE_URL": "sqlite://", "ARTIFACTS_DIR": "/a", "PHASE": "study", "TEAMS": "cooc, als",
-                 "CONSENT_VERSION": "2", "CONTACT_EMAIL": "x@y.z"}.items():
+    for k, v in (REQUIRED_ENV | {"PHASE": "study", "TEAMS": "cooc, als", "CONSENT_VERSION": "2"}).items():
         monkeypatch.setenv(k, v)
     s = Settings.from_env()
-    assert (s.database_url, s.artifacts_dir, s.phase, s.teams, s.consent_version, s.contact_email) == (
-        "sqlite://", "/a", "study", ("cooc", "als"), "2", "x@y.z")
+    assert (s.database_url, s.artifacts_dir, s.phase, s.teams, s.consent_version, s.contact_email,
+            s.operator_name) == ("sqlite://", "/a", "study", ("cooc", "als"), "2", "x@y.z", "J. T.")
     assert s.secure_cookie is True
 
 
 def test_settings_defaults(monkeypatch):
-    for k in ("DATABASE_URL", "ARTIFACTS_DIR", "PHASE", "TEAMS", "CONSENT_VERSION", "CONTACT_EMAIL"):
+    for k in ("PHASE", "TEAMS", "CONSENT_VERSION"):
         monkeypatch.delenv(k, raising=False)
+    for k, v in REQUIRED_ENV.items():
+        monkeypatch.setenv(k, v)
     s = Settings.from_env()
     assert s.phase == "aa" and s.teams == ("cooc", "cooc_b") and s.consent_version == "1"
 
@@ -445,8 +451,27 @@ def test_settings_reject_bad_teams(monkeypatch):
         Settings.from_env()
 
 
+@pytest.mark.parametrize("missing", sorted(REQUIRED_ENV))
+def test_settings_from_env_refuses_empty_required(monkeypatch, missing):
+    for k, v in REQUIRED_ENV.items():
+        monkeypatch.setenv(k, "" if k == missing else v)
+    with pytest.raises(ValueError, match=missing):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize("field", ["contact_email", "operator_name"])
+def test_production_settings_need_contact_and_operator(field):
+    with pytest.raises(ValueError, match=field.upper()):
+        make_settings(secure_cookie=True, **{field: "  "})
+    make_settings(secure_cookie=False, **{field: ""})  # tests / local http only
+
+
 def test_cli_serve(monkeypatch, tmp_path):
     seen = {}
+    for k in ("DATABASE_URL", "ARTIFACTS_DIR"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CONTACT_EMAIL", "x@y.z")
+    monkeypatch.setenv("OPERATOR_NAME", "J. T.")
     monkeypatch.setattr(server, "Models", type("M", (), {"load": staticmethod(lambda d: FakeModels())}))
     import uvicorn
 

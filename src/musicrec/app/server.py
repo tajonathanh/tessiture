@@ -64,7 +64,8 @@ class Settings:
     teams: tuple[str, str] = ("cooc", "cooc_b")
     consent_version: str = "1"
     contact_email: str = ""
-    secure_cookie: bool = True
+    operator_name: str = ""
+    secure_cookie: bool = True  # True = production (https)
 
     def __post_init__(self):
         self.teams = tuple(self.teams)
@@ -74,18 +75,28 @@ class Settings:
             raise ValueError(f"teams must be two of {sorted(TEAMS)}, got {self.teams!r}")
         if self.phase not in PHASES:
             raise ValueError(f"phase must be one of {sorted(PHASES)}, got {self.phase!r}")
+        if self.secure_cookie:  # production: the privacy notice must name who runs the app and how to reach them
+            for name in ("contact_email", "operator_name"):
+                if not getattr(self, name).strip():
+                    raise ValueError(f"{name.upper()} is empty: the privacy notice needs it in production")
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls, **overrides) -> "Settings":
+        """Settings from the environment; overrides that are not None win (e.g. `musicrec serve --db`)."""
         e = os.environ
-        return cls(
+        kw = dict(
             database_url=e.get("DATABASE_URL", ""),
             artifacts_dir=e.get("ARTIFACTS_DIR", ""),
             phase=e.get("PHASE", "aa"),
             teams=tuple(t.strip() for t in e.get("TEAMS", "cooc,cooc_b").split(",")),
             consent_version=e.get("CONSENT_VERSION", "1"),
             contact_email=e.get("CONTACT_EMAIL", ""),
-        )
+            operator_name=e.get("OPERATOR_NAME", ""),
+        ) | {k: v for k, v in overrides.items() if v is not None}
+        for name in ("database_url", "artifacts_dir"):
+            if not str(kw[name]).strip():
+                raise ValueError(f"{name.upper()} is empty: set it in the environment")
+        return cls(**kw)
 
 
 class _Event(BaseModel):
@@ -181,6 +192,7 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
     limiter = RateLimiter(LIMITS)
     privacy = (STATIC / "privacy.html").read_text(encoding="utf-8").replace(
         "{{CONTACT_EMAIL}}", html.escape(settings.contact_email)).replace(
+        "{{OPERATOR_NAME}}", html.escape(settings.operator_name)).replace(
         "{{CONSENT_VERSION}}", html.escape(settings.consent_version))
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)

@@ -30,7 +30,7 @@ def test_app_js_never_stores_preview_url():
 
 def test_privacy_page_content():
     p = _read("privacy.html")
-    for needle in ("12", "CNIL", "Frankfurt", "{{CONTACT_EMAIL}}"):
+    for needle in ("12", "CNIL", "Frankfurt", "{{CONTACT_EMAIL}}", "{{OPERATOR_NAME}}"):
         assert needle in p, needle
 
 

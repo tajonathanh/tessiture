@@ -221,11 +221,10 @@ def cmd_serve(args) -> None:
 
     from musicrec.app.server import Settings, create_app
 
-    s = Settings.from_env()
-    s.artifacts_dir = args.artifacts or s.artifacts_dir
-    s.database_url = args.db or s.database_url
-    if not s.artifacts_dir or not s.database_url:
-        sys.exit("need --artifacts and --db (or ARTIFACTS_DIR and DATABASE_URL)")
+    try:
+        s = Settings.from_env(artifacts_dir=args.artifacts, database_url=args.db)
+    except ValueError as e:
+        sys.exit(f"{e} (--artifacts / --db also work; CONTACT_EMAIL and OPERATOR_NAME are required)")
     # no access log: it would write client IP addresses
     uvicorn.run(create_app(s), host=args.host, port=args.port, access_log=False)
 
