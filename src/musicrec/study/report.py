@@ -4,7 +4,8 @@ Team A is the incumbent (teams[0], e.g. cooc), team B the challenger (teams[1], 
 fallback/popular lists belong to neither team. All timestamps are naive UTC."""
 
 import json
-from datetime import datetime
+import math
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -63,24 +64,65 @@ def _teams(teams) -> tuple[str, str]:
 
 # --- building blocks ---------------------------------------------------------------------------
 
+_EPOCH = datetime(1970, 1, 1)
+
+
+def parse_client_ts(value) -> datetime | None:
+    """A client timestamp as naive UTC, or None. Accepts ISO 8601 with 'Z' or an offset (converted to UTC),
+    naive ISO (taken as UTC), and epoch seconds or milliseconds (>= 1e11 is ms) as a number or string."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        if isinstance(value, (int, float)):
+            num = float(value)
+        else:
+            text = str(value).strip()
+            try:
+                num = float(text)
+            except ValueError:
+                num = None
+            if num is None:
+                if text.endswith(("Z", "z")):
+                    text = text[:-1] + "+00:00"
+                ts = datetime.fromisoformat(text)
+                if ts.tzinfo is not None:
+                    ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
+                return ts
+        if not math.isfinite(num):
+            return None
+        return _EPOCH + timedelta(seconds=num / 1000 if abs(num) >= 1e11 else num)
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _with_clocks(ev: pl.DataFrame) -> pl.DataFrame:
+    """Adds client_dt (parsed client_ts or null) and ts (client_dt, else server_ts) per event."""
+    parsed = pl.Series("client_dt", [parse_client_ts(v) for v in ev["client_ts"].to_list()],
+                       dtype=pl.Datetime("us"))
+    return ev.with_columns(parsed).with_columns(pl.coalesce("client_dt", "server_ts").alias("ts"))
+
 def final_saves(events: pl.DataFrame) -> pl.DataFrame:
-    """(list_id, position) of the cards whose last save/unsave is a save. Order: server_ts, then client_ts
-    (events sent in one batch share a server_ts; the client clock keeps their real order), then event_id."""
+    """(list_id, position) of the cards whose last save/unsave is a save. Order: server_ts, then the parsed
+    client_ts (events sent in one batch share a server_ts; the client clock keeps their real order; an
+    unparseable one sorts first), then event_id."""
     ev = _cast(events, "events").filter(pl.col("type").is_in(["save", "unsave"]) & pl.col("position").is_not_null())
-    last = ev.group_by(CARD).agg(
-        pl.col("type").sort_by(["server_ts", "client_ts", "event_id"], nulls_last=False).last())
+    last = _with_clocks(ev).group_by(CARD).agg(
+        pl.col("type").sort_by(["server_ts", "client_dt", "event_id"], nulls_last=False).last())
     return last.filter(pl.col("type") == "save").select(CARD).sort(CARD)
 
 
 def bot_users(tables: dict) -> set[str]:
-    """Pre-registered exclusion: > 50 lists in one UTC day, or a list with saves on > 15 cards each within
-    10 s of that card's first impression (server_ts)."""
+    """Pre-registered exclusion: > 50 lists in one UTC day (server-side list created_at), or a list with saves
+    on > 15 cards each within 10 s of that card's first impression. The 10 s window uses the device clock
+    (client_ts: the same device within one list), because server_ts is only as fine as the 5 s upload batch;
+    an event whose client_ts can't be parsed falls back to its server_ts."""
     t = _prep(tables)
     per_day = (t["lists"].group_by("user_id", pl.col("created_at").dt.date().alias("day")).len()
                .filter(pl.col("len") > BOT_LISTS_PER_DAY))
-    ev = t["events"].filter(pl.col("position").is_not_null())
-    imp = ev.filter(pl.col("type") == "impression").group_by(CARD).agg(pl.col("server_ts").min().alias("imp_ts"))
-    dt = (pl.col("server_ts") - pl.col("imp_ts")).dt.total_milliseconds() / 1000
+    ev = t["events"].filter(pl.col("position").is_not_null() & pl.col("type").is_in(["impression", "save"]))
+    ev = _with_clocks(ev)
+    imp = ev.filter(pl.col("type") == "impression").group_by(CARD).agg(pl.col("ts").min().alias("imp_ts"))
+    dt = (pl.col("ts") - pl.col("imp_ts")).dt.total_milliseconds() / 1000
     fast = (ev.filter(pl.col("type") == "save").join(imp, on=CARD)
             .filter((dt >= 0) & (dt <= BOT_FAST_SECONDS))
             .group_by("user_id", "list_id").agg(pl.col("position").n_unique().alias("cards"))
@@ -330,8 +372,10 @@ def write_app_report(tables: dict, out: Path, phase: str, teams, db_size_bytes: 
     L += ["", f"## {title}", "", *_md_table(gate_df),
           "", f"**{title}: {'PASS' if gate_df['passed'].all() and gate_df.height else 'FAIL'}**", "",
           "## Exclusions and notes", "",
-          f"- Bot users excluded (> {BOT_LISTS_PER_DAY} lists in a UTC day, or saves on > {BOT_FAST_CARDS} cards "
-          f"within {BOT_FAST_SECONDS} s of impression): {len(bots)} ({phase_lists.height - lists.height} lists)",
+          f"- Bot users excluded (> {BOT_LISTS_PER_DAY} lists in a UTC day by server time, or saves on "
+          f"> {BOT_FAST_CARDS} cards of one list within {BOT_FAST_SECONDS} s of the card's impression by the "
+          f"device clock, server time when the client time is unreadable): {len(bots)} "
+          f"({phase_lists.height - lists.height} lists)",
           f"- Non-model lists (artist_fallback / popular) left out of the primary metric: "
           f"{lists.filter(pl.col('path') != 'model').height}",
           f"- Users who withdrew consent later ({WITHDRAWN}): {withdrawn.len()}; their {withdrawn_lists} "

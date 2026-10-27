@@ -6,6 +6,7 @@ import polars as pl
 
 from musicrec.study.report import (
     aa_gate,
+    parse_client_ts,
     bot_users,
     cluster_bootstrap,
     decisive_lists,
@@ -37,13 +38,17 @@ class Log:
                            "cohort": cohort, "last_active_at": T0})
         return uid
 
-    def event(self, lid, uid, pos, typ, ts, value=None, client_ts=None, event_id=None):
+    def event(self, lid, uid, pos, typ, ts, value=None, client_ts=None, event_id=None, server_ts=None):
+        """ts is the device clock; client_ts defaults to it as ISO 'Z', server_ts defaults to ts."""
         self.events.append({"event_id": event_id or self._id("e"), "list_id": lid, "position": pos,
                             "user_id": uid, "type": typ, "value": value,
-                            "client_ts": client_ts or ts.isoformat() + "Z", "server_ts": ts})
+                            "client_ts": client_ts or ts.isoformat() + "Z", "server_ts": server_ts or ts})
 
     def add_list(self, uid, saves_a=0, saves_b=0, *, phase="study", path="model", at=None, layout=LAYOUT,
-                 save_delay=30, teams=TEAMS, seeds=(3, 2), impress=True, progress=None):
+                 save_delay=30, teams=TEAMS, seeds=(3, 2), impress=True, progress=None, server_of=None,
+                 client_of=None):
+        """server_of(device_ts, type) -> server_ts and client_of(device_ts, type) -> client_ts string let a
+        test move the two clocks apart (default: both equal the device clock)."""
         lid = self._id("L")
         at = at or T0
         self.lists.append({"list_id": lid, "user_id": uid, "created_at": at, "phase": phase, "path": path,
@@ -61,11 +66,15 @@ class Log:
                                "team": team, "team_first": None if team is None else pos % 4 == 0,
                                "reason": None})
             imp = at + timedelta(seconds=pos)
+            clocks = lambda ts, typ: {  # noqa: E731
+                "server_ts": server_of(ts, typ) if server_of else None,
+                "client_ts": client_of(ts, typ) if client_of else None}
             if impress:
-                self.event(lid, uid, pos, "impression", imp)
+                self.event(lid, uid, pos, "impression", imp, **clocks(imp, "impression"))
             if c in todo and todo[c] > 0:
                 todo[c] -= 1
-                self.event(lid, uid, pos, "save", imp + timedelta(seconds=save_delay))
+                sv = imp + timedelta(seconds=save_delay)
+                self.event(lid, uid, pos, "save", sv, **clocks(sv, "save"))
                 if progress is not None:
                     self.event(lid, uid, pos, "play_progress", imp + timedelta(seconds=save_delay), progress)
         assert not any(todo.values()), "more saves than slots"
@@ -234,6 +243,35 @@ def test_bot_flags():
     tables = log.tables()
     assert bot_users(tables) == {"spam", "fast"}
     assert set(decisive_lists(tables, "study")["user_id"]) == {"slowish"}
+
+
+def test_bot_window_uses_client_clock_not_batch_server_ts():
+    log = Log()
+    one_batch = log.user("one_batch")  # 16 saves 30 s after impression, all flushed in one batch
+    log.add_list(one_batch, 8, 8, save_delay=30, server_of=lambda ts, typ: T0 + timedelta(hours=1))
+    late_flush = log.user("late_flush")  # 16 saves 5 s after impression, but the saves reached the server late
+    log.add_list(late_flush, 8, 8, save_delay=5,
+                 server_of=lambda ts, typ: ts + timedelta(minutes=10 if typ == "save" else 0))
+    garbled = log.user("garbled")  # unparseable client clock -> server_ts, which is within 10 s
+    log.add_list(garbled, 8, 8, save_delay=5, client_of=lambda ts, typ: "not a time")
+    assert bot_users(log.tables()) == {"late_flush", "garbled"}
+
+
+def test_parse_client_ts():
+    want = datetime(2026, 11, 2, 9, 0, 0, 500000)
+    epoch = (want - datetime(1970, 1, 1)).total_seconds()
+    for v in ("2026-11-02T09:00:00.500Z", "2026-11-02T09:00:00.500+00:00", "2026-11-02T11:00:00.500+02:00",
+              "2026-11-02T09:00:00.500", str(epoch), str(int(epoch * 1000)), epoch, int(epoch * 1000)):
+        assert parse_client_ts(v) == want, v
+    for v in (None, "", "not a time", "nan", float("inf"), "1e30", True):
+        assert parse_client_ts(v) is None, v
+
+
+def test_final_save_tie_break_parses_mixed_client_formats():
+    # same server_ts; as strings "1793..." < "2026...", but the epoch save is the later event
+    later_ms = str(int((datetime(2026, 11, 2, 9, 0, 2) - datetime(1970, 1, 1)).total_seconds() * 1000))
+    fs = final_saves(save_events(("save", 0, "a1", later_ms), ("unsave", 0, "a2", "2026-11-02T09:00:01.000Z")))
+    assert fs.height == 1
 
 
 # --- A/A gate ----------------------------------------------------------------------------------
