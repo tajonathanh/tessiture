@@ -415,18 +415,20 @@
     return f.split(/,\s|\s&\s|\sx\s|\sand\s/)[0].trim();
   }
   function coreTitle(s) {
-    return foldText(s).replace(/[(\[][^)\]]*[)\]]?/g, "").split(" - ")[0]
+    return foldText(s).replace(/[(\[][^)\]]*[)\]]?/g, "").split(" - ")[0].split("/")[0]
       .replace(/\s+(feat\.?|ft\.?|featuring)\s.*$/, "")
       .replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ").trim();  // "harder, better" = "harder better"
   }
-  // The first iTunes result by the slot's artist, preferring the same title; null when no result is by them.
+  function sameTitle(x, y) {  // equal, or one is the other plus more words ("one more time" ~ "one more time edit")
+    const a = coreTitle(x), b = coreTitle(y);
+    return a !== "" && b !== "" && (a === b || a.startsWith(b + " ") || b.startsWith(a + " "));
+  }
+  // The first iTunes result with the slot's artist AND title, or null: a near miss would play, link and save a
+  // different song than the one logged, so it counts as "No preview found".
   function pickResult(slot, results) {
     const a = foldText(slot.artist), first = mainArtist(slot.artist);
-    const byArtist = results.filter((r) => r && (foldText(r.artistName) === a || mainArtist(r.artistName) === first));
-    if (!byArtist.length) return null;
-    const t = coreTitle(slot.title);
-    const same = byArtist.find((r) => coreTitle(r.trackName) === t);
-    return { result: same || byArtist[0], titleMatch: Boolean(same) };
+    return results.find((r) => r && (foldText(r.artistName) === a || mainArtist(r.artistName) === first)
+      && sameTitle(r.trackName, slot.title)) || null;
   }
   // </itunes-match>
 
@@ -435,10 +437,9 @@
     if (meta.has(k)) return Promise.resolve(meta.get(k));
     if (inflight.has(k)) return inflight.get(k);
     const p = itunesSearch(`${slot.artist} ${slot.title}`, 5).then((res) => {
-      const pick = pickResult(slot, res);  // a result by another artist counts as "not found"
-      const t = pick && pick.result;
+      const t = pickResult(slot, res);  // anything but the same song counts as "not found"
       const m = t ? { trackName: t.trackName, artistName: t.artistName, artworkUrl100: t.artworkUrl100,
-                      previewUrl: t.previewUrl, trackViewUrl: t.trackViewUrl, titleMatch: pick.titleMatch } : null;
+                      previewUrl: t.previewUrl, trackViewUrl: t.trackViewUrl } : null;
       meta.set(k, m);
       return m;
     }).finally(() => inflight.delete(k));
@@ -492,9 +493,8 @@
     const pos = slot.position;
     const playBtn = card.querySelector(".play-btn");
     if (m) {
-      card.dataset.match = m.titleMatch ? "exact" : "artist";
-      if (m.titleMatch && m.trackName && m.artistName) {
-        // same song: show Apple's capitalisation; otherwise the card keeps the slot's own title and artist
+      card.dataset.match = "exact";
+      if (m.trackName && m.artistName) {  // same song (checked by pickResult): show Apple's capitalisation
         card.querySelector(".card-title").textContent = m.trackName;
         card.querySelector(".card-artist").textContent = m.artistName;
         card.dataset.title = m.trackName;
@@ -705,13 +705,15 @@
     setStatus("copy-status", `Copied ${list.length} song${list.length === 1 ? "" : "s"}. Paste them anywhere.`);
   });
 
-  $("delete-data").addEventListener("click", async () => {
+  async function deleteMyData() {
     if (!window.confirm("Delete everything this app stored about you (on the server and in this browser)?")) return;
     try {
       const r = await fetch("/api/me", { method: "DELETE" });
       if (r.status !== 204) throw new Error(String(r.status));
     } catch {
-      setStatus("delete-status", "Couldn't reach the server, nothing was deleted. Please try again.");
+      for (const id of ["delete-status", "consent-status"]) {
+        setStatus(id, "Couldn't reach the server, nothing was deleted. Please try again.");
+      }
       return;
     }
     audio.pause();
@@ -722,7 +724,9 @@
     show("consent");
     setStatus("delete-status", "");
     setStatus("consent-status", "Your data was deleted. / Vos données ont été supprimées.");
-  });
+  }
+  $("delete-data").addEventListener("click", deleteMyData);
+  $("consent-delete").addEventListener("click", deleteMyData);
 
   // ---------- start ----------
   $("home-btn").addEventListener("click", () => {

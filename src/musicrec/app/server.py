@@ -44,6 +44,7 @@ JSON_CAP = 256_000
 SURVEY_CAP = 16_000
 MAX_FIELD = 300  # chars kept of an artist or title
 MAX_EVENTS = 200
+WITHDRAWN = "withdrawn"  # consent_version of a user who chose "Use without logging"; never a real version
 TOO_MANY = "Too many requests. Please wait a minute and try again."
 # The page talks to iTunes directly (search API, artwork on mzstatic, previews on apple.com hosts); nothing inline.
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://*.mzstatic.com data:; "
@@ -65,6 +66,8 @@ class Settings:
 
     def __post_init__(self):
         self.teams = tuple(self.teams)
+        if self.consent_version == WITHDRAWN:
+            raise ValueError(f"consent_version {WITHDRAWN!r} is reserved")
         if len(self.teams) != 2 or not set(self.teams) <= TEAMS:
             raise ValueError(f"teams must be two of {sorted(TEAMS)}, got {self.teams!r}")
         if self.phase not in PHASES:
@@ -256,14 +259,15 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
         return {"consent_version": settings.consent_version, "consented": request.state.uid is not None}
 
     @app.post("/api/decline")
-    def decline(request: Request):
-        """"Use without logging": withdraws consent by dropping the cookie. Stored data is kept (DELETE /api/me
-        erases it)."""
+    async def decline(request: Request):
+        """"Use without logging": withdraws consent server-side (nothing more is logged). The cookie is kept so
+        the user can still erase what was stored with DELETE /api/me."""
         if (r := limited(request, "consent")) is not None:
             return r
-        resp = JSONResponse({"consented": False})
-        clear_cookie(resp)
-        return resp
+        uid = request.state.uid or request.state.outdated_uid
+        if uid is not None:
+            await run_in_threadpool(store.withdraw, uid, WITHDRAWN)
+        return JSONResponse({"consented": False})
 
     @app.post("/api/import")
     async def import_playlist(request: Request):
@@ -392,8 +396,9 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
 
     @app.delete("/api/me", status_code=204)
     async def delete_me(request: Request):
-        if request.state.uid is not None:
-            await run_in_threadpool(store.delete_user, request.state.uid)
+        uid = request.state.uid or request.state.outdated_uid  # outdated includes withdrawn consent
+        if uid is not None:
+            await run_in_threadpool(store.delete_user, uid)
         resp = Response(status_code=204)
         clear_cookie(resp)
         return resp

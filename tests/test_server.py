@@ -578,15 +578,56 @@ def test_stale_consent_version_is_not_consent(store):
     assert recommend(new).json()["list_id"] is not None
 
 
-def test_decline_clears_cookie_and_stops_logging(client, store):
+def _tables_empty(store):  # these tests have a single user
+    return {t: len(rows(store, t)) for t in ("users", "lists", "slots", "events")} == dict.fromkeys(
+        ("users", "lists", "slots", "events"), 0)
+
+
+def _log_one_event(client, list_id):
+    ev = {"event_id": "e-" + list_id, "list_id": list_id, "type": "impression", "position": 0}
+    assert client.post("/api/events", json={"events": [ev]}).status_code == 204
+
+
+def test_decline_withdraws_consent_but_keeps_cookie(client, store):
     uid = consent(client)
     r = client.post("/api/decline", json={})
     assert r.status_code == 200 and r.json() == {"consented": False}
-    assert "max-age=0" in r.headers.get("set-cookie", "").lower() or 'uid=""' in r.headers.get("set-cookie", "")
-    assert client.cookies.get("uid") is None
+    assert "uid=" not in r.headers.get("set-cookie", "")  # cookie kept so the data can still be deleted
+    assert client.cookies.get("uid") == uid
+    assert [u["consent_version"] for u in rows(store, "users")] == ["withdrawn"]
+    assert client.get("/api/status").json()["consented"] is False
     r = recommend(client)
     assert r.json()["list_id"] is None and rows(store, "lists") == []
-    assert [u["user_id"] for u in rows(store, "users")] == [uid]  # withdrawn, not deleted
+    _log_one_event(client, "whatever")
+    assert rows(store, "events") == []
+
+
+def test_delete_after_decline_removes_everything(client, store):
+    uid = consent(client)
+    _log_one_event(client, recommend(client).json()["list_id"])
+    assert len(rows(store, "events")) == 1
+    client.post("/api/decline", json={})
+    assert client.delete("/api/me").status_code == 204
+    assert _tables_empty(store)
+
+
+def test_delete_with_outdated_consent_version_removes_everything(store):
+    old = make_client(store, consent_version="1")
+    uid = consent(old)
+    _log_one_event(old, recommend(old).json()["list_id"])
+    assert len(rows(store, "slots")) > 0
+    new = make_client(store, consent_version="2")
+    new.cookies.set("uid", uid)
+    assert new.delete("/api/me").status_code == 204
+    assert _tables_empty(store)
+
+
+def test_agree_after_decline_reconsents_same_user(client, store):
+    uid = consent(client)
+    client.post("/api/decline", json={})
+    r = client.post("/api/consent", json={})
+    assert f"uid={uid}" in r.headers["set-cookie"]
+    assert [(u["user_id"], u["consent_version"]) for u in rows(store, "users")] == [(uid, "1")]
 
 
 def test_decline_without_cookie_is_harmless(client, store):

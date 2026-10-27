@@ -140,6 +140,11 @@ class Store:
             c.execute(users.update().where(users.c.user_id == user_id)
                       .values(consent_version=consent_version, consent_at=now, last_active_at=now))
 
+    def withdraw(self, user_id: str, marker: str) -> None:
+        """Consent withdrawn: the marker never equals a real notice version, so nothing more is logged."""
+        with self.engine.begin() as c:
+            c.execute(users.update().where(users.c.user_id == user_id).values(consent_version=marker))
+
     def user_exists(self, user_id: str) -> bool:
         with self.engine.connect() as c:
             return c.execute(sa.select(users.c.user_id).where(users.c.user_id == user_id)).first() is not None

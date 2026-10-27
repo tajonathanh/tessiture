@@ -67,7 +67,7 @@ def _matcher_js() -> str:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-def test_itunes_result_must_match_slot_artist():
+def test_itunes_result_must_be_same_artist_and_title():
     cases = {
         # slot artist, iTunes results -> expected index of accepted result (or null)
         "plain": (["radiohead", "let down"], [{"artistName": "Radiohead", "trackName": "Let Down"}], 0),
@@ -84,6 +84,14 @@ def test_itunes_result_must_match_slot_artist():
         "title punctuation": (["daft punk", "harder, better, faster, stronger"],
                               [{"artistName": "Daft Punk", "trackName": "Around the World"},
                                {"artistName": "Daft Punk", "trackName": "Harder Better Faster Stronger"}], 1),
+        "artist only is not enough": (["radiohead", "creep"], [{"artistName": "Radiohead", "trackName": "Karma Police"}], None),
+        "slash suffix": (["daft punk", "one more time"],
+                         [{"artistName": "Daft Punk", "trackName": "One More Time / Aerodynamic"}], 0),
+        "dash suffix": (["daft punk", "harder better faster stronger"],
+                        [{"artistName": "Daft Punk", "trackName": "Harder, Better, Faster, Stronger - Alive 2007"}], 0),
+        "slot title longer": (["modjo", "lady (hear me tonight) - radio edit"],
+                              [{"artistName": "Modjo", "trackName": "Lady"}], 0),
+        "prefix needs a word break": (["abba", "a"], [{"artistName": "ABBA", "trackName": "Angel Eyes"}], None),
         "prefers same title": (["radiohead", "creep"], [{"artistName": "Radiohead", "trackName": "Karma Police"},
                                                         {"artistName": "Radiohead", "trackName": "Creep (Acoustic)"}], 1),
     }
@@ -91,7 +99,7 @@ def test_itunes_result_must_match_slot_artist():
 const out = {};
 for (const [name, [[artist, title], results, want]] of Object.entries(cases)) {
   const got = pickResult({artist, title}, results);
-  out[name] = got === null ? null : results.indexOf(got.result);
+  out[name] = got === null ? null : results.indexOf(got);
 }
 console.log(JSON.stringify(out));"""
     res = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
