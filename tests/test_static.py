@@ -1,0 +1,125 @@
+"""Static checks on the page files (Apple terms, privacy notice, no preview URLs in storage, CSP-safe markup)."""
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+STATIC = Path(__file__).resolve().parents[1] / "src" / "musicrec" / "app" / "static"
+
+
+def _read(name: str) -> str:
+    return (STATIC / name).read_text(encoding="utf-8")
+
+
+def test_index_has_itunes_footer():
+    assert "Previews provided courtesy of iTunes" in _read("index.html")
+
+
+def test_app_js_never_stores_preview_url():
+    js = _read("app.js")
+    for line in js.splitlines():
+        if "localStorage" in line or "store.set(" in line:  # store.* wraps localStorage
+            assert "preview" not in line.lower(), line
+    # metadata (with previewUrl) lives in an in-memory Map only
+    assert "previewUrl" in js
+
+
+def test_privacy_page_content():
+    p = _read("privacy.html")
+    for needle in ("12", "CNIL", "Frankfurt", "{{CONTACT_EMAIL}}", "{{OPERATOR_NAME}}"):
+        assert needle in p, needle
+
+
+def test_no_inline_scripts_or_styles():
+    for name in ("index.html", "privacy.html"):
+        page = _read(name)
+        assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", page), name
+        assert "<style" not in page and " style=" not in page, name
+        assert not re.search(r"\son[a-z]+=", page), name
+
+
+def test_app_js_never_uses_innerhtml_or_sendbeacon():
+    js = _read("app.js")
+    assert "innerHTML" not in js
+    assert "sendBeacon" not in js
+
+
+def test_consent_is_versioned_and_decline_tells_server():
+    js = _read("app.js")
+    assert "/api/status" in js and "/api/decline" in js
+    assert '"agreed:"' in js and '"declined:"' in js
+
+
+def test_progress_reported_before_flush_on_leave():
+    js = _read("app.js")
+    assert re.search(r'visibilitychange".*?reportProgress\(\);\s*flush\(\)', js, re.S)
+    assert re.search(r'"pagehide".*?reportProgress\(\);\s*flush\(\)', js, re.S)
+
+
+def _matcher_js() -> str:
+    m = re.search(r"// <itunes-match>(.*?)// </itunes-match>", _read("app.js"), re.S)
+    assert m, "matcher block markers missing"
+    return m.group(1)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_itunes_result_must_be_same_artist_and_title():
+    cases = {
+        # slot artist, iTunes results -> expected index of accepted result (or null)
+        "plain": (["radiohead", "let down"], [{"artistName": "Radiohead", "trackName": "Let Down"}], 0),
+        "accents": (["beyonce", "halo"], [{"artistName": "Beyoncé", "trackName": "Halo"}], 0),
+        "skips wrong artist": (["daft punk", "one more time"],
+                               [{"artistName": "Some Cover Band", "trackName": "One More Time"},
+                                {"artistName": "Daft Punk", "trackName": "One More Time"}], 1),
+        "feat": (["stromae", "alors on danse"], [{"artistName": "Stromae feat. Kanye West", "trackName": "Alors on danse"}], 0),
+        "first of several": (["simon", "the boxer"], [{"artistName": "Simon & Garfunkel", "trackName": "The Boxer"}], 0),
+        "comma list": (["drake", "x"], [{"artistName": "Drake, Future", "trackName": "x"}], 0),
+        "x collab": (["calvin harris", "y"], [{"artistName": "Calvin Harris x Dua Lipa", "trackName": "y"}], 0),
+        "none": (["radiohead", "creep"], [{"artistName": "Scala & Kolacny Brothers", "trackName": "Creep"}], None),
+        "empty": (["radiohead", "creep"], [], None),
+        "title punctuation": (["daft punk", "harder, better, faster, stronger"],
+                              [{"artistName": "Daft Punk", "trackName": "Around the World"},
+                               {"artistName": "Daft Punk", "trackName": "Harder Better Faster Stronger"}], 1),
+        "artist only is not enough": (["radiohead", "creep"], [{"artistName": "Radiohead", "trackName": "Karma Police"}], None),
+        "slash suffix": (["daft punk", "one more time"],
+                         [{"artistName": "Daft Punk", "trackName": "One More Time / Aerodynamic"}], 0),
+        "dash suffix": (["daft punk", "harder better faster stronger"],
+                        [{"artistName": "Daft Punk", "trackName": "Harder, Better, Faster, Stronger - Alive 2007"}], 0),
+        "slot title longer": (["modjo", "lady (hear me tonight) - radio edit"],
+                              [{"artistName": "Modjo", "trackName": "Lady"}], 0),
+        "prefix needs a word break": (["abba", "a"], [{"artistName": "ABBA", "trackName": "Angel Eyes"}], None),
+        "prefers same title": (["radiohead", "creep"], [{"artistName": "Radiohead", "trackName": "Karma Police"},
+                                                        {"artistName": "Radiohead", "trackName": "Creep (Acoustic)"}], 1),
+    }
+    script = _matcher_js() + "\nconst cases = " + json.dumps(cases) + """;
+const out = {};
+for (const [name, [[artist, title], results, want]] of Object.entries(cases)) {
+  const got = pickResult({artist, title}, results);
+  out[name] = got === null ? null : results.indexOf(got);
+}
+console.log(JSON.stringify(out));"""
+    res = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    assert res.returncode == 0, res.stderr
+    got = json.loads(res.stdout)
+    assert got == {k: v[2] for k, v in cases.items()}
+
+
+def _function_body(js: str, name: str) -> str:
+    start = js.index(f"function {name}(")
+    depth, i = 0, js.index("{", start)
+    for j in range(i, len(js)):
+        depth += {"{": 1, "}": -1}.get(js[j], 0)
+        if depth == 0:
+            return js[i:j + 1]
+    raise AssertionError(f"unbalanced {name}")
+
+
+def test_every_card_starts_unsaved():
+    # a pick saved in an earlier list must not show as saved (and so can't earn its team a save) in a later one
+    body = _function_body(_read("app.js"), "buildCard")
+    assert 'saveBtn.setAttribute("aria-pressed", "false")' in body
+    assert "savedList(" not in body and "K_SAVED" not in body

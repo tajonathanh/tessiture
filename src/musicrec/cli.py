@@ -1,4 +1,5 @@
-"""musicrec download | prepare | evaluate | human-sheet | human-analyse"""
+"""musicrec download | prepare | evaluate | human-sheet | human-analyse | export-models | purge-inactive | serve
+| app-report | purge-cohort | simulate-study"""
 
 import argparse
 import json
@@ -137,6 +138,97 @@ def cmd_human_analyse(args) -> None:
     print(result)
 
 
+def cmd_export_models(args) -> None:
+    import tracemalloc
+
+    from musicrec.app.artifacts import Models, export_artifacts
+    from musicrec.app.matching import artist_of, rekey
+
+    train = pl.read_parquet(data_dir() / "processed" / "train.parquet")
+    out = Path(args.out) if args.out else data_dir() / "artifacts"
+    manifest = export_artifacts(train, out, als_factors=args.als_factors, als_alpha=args.als_alpha)
+    print(json.dumps(manifest, indent=2, ensure_ascii=False))
+    print(f"artefacts: {manifest['bytes'] / 1e6:.1f} MB on disk")
+
+    queries = [[k for k in map(rekey, t[:20]) if k] for t in train.sample(5, seed=0)["tracks"]]
+    tracemalloc.start()
+    models = Models.load(out)
+    for seeds in queries:
+        for team in ("cooc", "als"):
+            ranked = models.rank(team, seeds, 200)
+        if ranked and seeds:
+            models.top_seed(seeds, ranked[0])
+        models.artist_rank([artist_of(s) for s in seeds], 10)
+        models.popular(set(seeds), 20)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    print(f"load + 5 queries: tracemalloc peak {peak / 1e6:.1f} MB")
+
+
+def cmd_purge_inactive(args) -> None:
+    from datetime import timedelta
+
+    from musicrec.app.store import Store
+
+    before = datetime.now(timezone.utc) - timedelta(days=args.months * 365.25 / 12)
+    n = Store(args.db).purge_inactive(before)
+    print(f"purged {n} users inactive since before {before:%Y-%m-%d}")
+
+
+def cmd_purge_cohort(args) -> None:
+    from musicrec.app.store import Store
+
+    n = Store(args.db).purge_cohort(args.cohort)
+    print(f"purged {n} users of cohort {args.cohort!r} and all their rows")
+
+
+def _utc(text: str) -> datetime:
+    """An ISO 8601 timestamp ('Z' or an offset; naive = UTC) as naive UTC."""
+    try:
+        ts = datetime.fromisoformat(text.strip()[:-1] + "+00:00" if text.strip().endswith(("Z", "z")) else text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not an ISO timestamp: {text!r} (e.g. 2026-11-02T09:00Z)")
+    return ts.astimezone(timezone.utc).replace(tzinfo=None) if ts.tzinfo else ts
+
+
+def cmd_app_report(args) -> None:
+    from musicrec.app.store import Store
+    from musicrec.study.report import write_app_report
+
+    store = Store(args.db)
+    out = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M%S")
+    report = write_app_report(store.export_tables(), out, args.phase, args.teams,
+                              db_size_bytes=store.db_size_bytes(), n_boot=args.n_boot,
+                              since=args.since, until=args.until)
+    print(report.read_text(encoding="utf-8"))
+
+
+def cmd_simulate_study(args) -> None:
+    from musicrec.study.simulate import power
+
+    users = [int(x) for x in args.users.split(",")]
+    lists = [int(x) for x in args.lists.split(",")]
+    print(f"power to detect an ALS win rate of {args.win_rate} ({args.sims} sims per cell, user sd {args.user_sd}, "
+          f"{'uneven' if args.uneven else 'equal'} lists per user)")
+    print("users/lists | " + " | ".join(f"{k:>5}" for k in lists))
+    for u in users:
+        cells = [power(u, k, args.win_rate, args.sims, args.seed, args.user_sd, args.uneven) for k in lists]
+        print(f"{u:>13} | " + " | ".join(f"{c:5.2f}" for c in cells), flush=True)
+
+
+def cmd_serve(args) -> None:
+    import uvicorn
+
+    from musicrec.app.server import Settings, create_app
+
+    try:
+        s = Settings.from_env(artifacts_dir=args.artifacts, database_url=args.db)
+    except ValueError as e:
+        sys.exit(f"{e} (--artifacts / --db also work; CONTACT_EMAIL and OPERATOR_NAME are required)")
+    # no access log: it would write client IP addresses
+    uvicorn.run(create_app(s), host=args.host, port=args.port, access_log=False)
+
+
 def main(argv: list[str] | None = None) -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(prog="musicrec")
@@ -175,6 +267,49 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("ratings", help="the sheet with the 'rating' column filled in (one row per rating)")
     s.add_argument("--key", required=True)
     s.set_defaults(func=cmd_human_analyse)
+
+    s = sub.add_parser("export-models", help="export cooc + ALS as numpy artefacts for the web app")
+    s.add_argument("--out", help="output directory (default: <data dir>/artifacts)")
+    s.add_argument("--als-factors", type=int, default=256)
+    s.add_argument("--als-alpha", type=float, default=100.0)
+    s.set_defaults(func=cmd_export_models)
+
+    s = sub.add_parser("purge-inactive", help="delete users (and all their rows) inactive for N months")
+    s.add_argument("--db", required=True, help="database URL (sqlite:///... or postgresql://...)")
+    s.add_argument("--months", type=int, default=12)
+    s.set_defaults(func=cmd_purge_inactive)
+
+    s = sub.add_parser("app-report", help="study verdict, A/A gate and CSV export from the app log")
+    s.add_argument("--db", required=True, help="database URL (sqlite:///... or postgresql://...)")
+    s.add_argument("--phase", choices=["aa", "study", "post"], required=True)
+    s.add_argument("--teams", default="cooc,als", help="team A (incumbent),team B (challenger)")
+    s.add_argument("--out", default=str(RESULTS_DIR / "app"))
+    s.add_argument("--n-boot", type=int, default=10_000, help="bootstrap resamples")
+    s.add_argument("--since", type=_utc, help="UTC ISO timestamp: only lists created at or after it")
+    s.add_argument("--until", type=_utc, help="UTC ISO timestamp: only lists created before it")
+    s.set_defaults(func=cmd_app_report)
+
+    s = sub.add_parser("purge-cohort", help="delete every user of a cohort (e.g. thinkaloud) and all their rows")
+    s.add_argument("--db", required=True, help="database URL (sqlite:///... or postgresql://...)")
+    s.add_argument("--cohort", required=True, choices=["thinkaloud", "invited", "public"])
+    s.set_defaults(func=cmd_purge_cohort)
+
+    s = sub.add_parser("simulate-study", help="power of the pre-registered test for users x lists")
+    s.add_argument("--users", default="5,10,20,40")
+    s.add_argument("--lists", default="5,10,20")
+    s.add_argument("--win-rate", type=float, default=0.65)
+    s.add_argument("--sims", type=int, default=200)
+    s.add_argument("--seed", type=int, default=0)
+    s.add_argument("--user-sd", type=float, default=0.1, help="sd of the users' personal win probability")
+    s.add_argument("--uneven", action="store_true", help="lists per user = 1 + Poisson(lists - 1)")
+    s.set_defaults(func=cmd_simulate_study)
+
+    s = sub.add_parser("serve", help="run the web app")
+    s.add_argument("--artifacts", help="model artefacts directory (default: $ARTIFACTS_DIR)")
+    s.add_argument("--db", help="database URL (default: $DATABASE_URL)")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8000)
+    s.set_defaults(func=cmd_serve)
 
     args = p.parse_args(argv)
     args.func(args)
