@@ -26,7 +26,7 @@ services:
       - key: CONSENT_VERSION
         value: "1"
       - key: OPERATOR_NAME
-        value: Tessiture (a student project)
+        value: which one? (a student project)
       # CONTACT_EMAIL deliberately unset: preview mode (the app works, nobody can consent, nothing is logged)
       - key: OPENBLAS_NUM_THREADS   # keeps memory under the 512 MB free instance
         value: "1"

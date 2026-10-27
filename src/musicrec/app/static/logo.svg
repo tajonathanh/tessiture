@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="t">
+  <title id="t">which one? logo: someone in headphones wondering which song</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7e8cc4"/>
+      <stop offset="0.55" stop-color="#e7b3c0"/>
+      <stop offset="1" stop-color="#f9d9a6"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff3d1"/>
+      <stop offset="1" stop-color="#fff3d1" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)" stroke-linejoin="round" stroke-linecap="round">
+    <rect width="512" height="512" fill="url(#sky)"/>
+    <!-- stars and a low sun -->
+    <g fill="#fffaf0" opacity="0.85">
+      <circle cx="70" cy="70" r="3"/><circle cx="140" cy="40" r="2"/><circle cx="210" cy="90" r="2.5"/>
+      <circle cx="455" cy="60" r="2"/><circle cx="96" cy="150" r="2"/>
+    </g>
+    <circle cx="118" cy="345" r="90" fill="url(#glow)"/>
+    <circle cx="118" cy="345" r="38" fill="#fde7b8"/>
+    <!-- back hill -->
+    <path d="M0 410 Q120 362 256 392 Q392 424 512 372 L512 512 L0 512 Z" fill="#9db985"/>
+    <!-- person, seen from behind -->
+    <g stroke="#3b3355" stroke-width="6">
+      <path d="M170 486 Q172 386 256 376 Q340 386 342 486 Z" fill="#e3a256"/>
+      <path d="M238 382 L238 352 L274 352 L274 382 Q256 390 238 382 Z" fill="#f0c4a0"/>
+      <path d="M226 384 Q256 400 286 384" fill="none" stroke="#c4843d" stroke-width="5"/>
+      <path d="M198 300 Q196 236 256 232 Q316 236 314 300 Q316 340 296 356 Q276 368 256 366 Q236 368 216 356 Q196 340 198 300 Z"
+            fill="#4a3452"/>
+      <path d="M218 262 Q232 300 226 344 M244 248 Q254 300 246 352 M270 248 Q262 300 268 352 M294 262 Q282 300 288 344"
+            fill="none" stroke="#5f4568" stroke-width="5"/>
+      <path d="M226 254 Q240 240 258 240" fill="none" stroke="#8a6a92" stroke-width="7" stroke-opacity="0.7"/>
+      <path d="M252 214 Q244 186 262 176 Q258 196 268 206" fill="#4a3452"/>
+      <path d="M218 350 Q226 366 238 358 M252 362 Q258 372 266 362 M278 358 Q288 366 294 350" fill="none" stroke="#3b3355" stroke-width="5"/>
+      <!-- headphones -->
+      <path d="M196 300 Q192 216 256 212 Q320 216 316 300" fill="none" stroke="#3b3355" stroke-width="22"/>
+      <path d="M196 300 Q192 216 256 212 Q320 216 316 300" fill="none" stroke="#e46f5a" stroke-width="12"/>
+      <rect x="176" y="276" width="34" height="62" rx="15" fill="#e46f5a"/>
+      <rect x="302" y="276" width="34" height="62" rx="15" fill="#e46f5a"/>
+      <rect x="190" y="286" width="14" height="42" rx="7" fill="#b9503f" stroke="none"/>
+      <rect x="308" y="286" width="14" height="42" rx="7" fill="#b9503f" stroke="none"/>
+    </g>
+    <!-- front hill covers the bottom of the body -->
+    <path d="M0 462 Q140 432 290 458 Q420 480 512 446 L512 512 L0 512 Z" fill="#6f9264"/>
+    <!-- thought bubble: outlined circles underneath, fill on top, so only the outer edge shows -->
+    <g fill="#3b3355">
+      <circle cx="312" cy="206" r="12"/><circle cx="326" cy="182" r="16"/>
+      <circle cx="300" cy="118" r="49"/><circle cx="352" cy="88" r="58"/><circle cx="408" cy="114" r="49"/>
+      <circle cx="334" cy="142" r="47"/><circle cx="392" cy="148" r="45"/>
+    </g>
+    <g fill="#fffaf0">
+      <circle cx="312" cy="206" r="7"/><circle cx="326" cy="182" r="11"/>
+      <circle cx="300" cy="118" r="44"/><circle cx="352" cy="88" r="53"/><circle cx="408" cy="114" r="44"/>
+      <circle cx="334" cy="142" r="42"/><circle cx="392" cy="148" r="40"/>
+    </g>
+    <!-- question mark -->
+    <path d="M326 92 Q326 60 355 60 Q384 60 384 88 Q384 106 366 114 Q355 120 355 134 L355 140"
+          fill="none" stroke="#e46f5a" stroke-width="17"/>
+    <circle cx="355" cy="168" r="10" fill="#e46f5a"/>
+  </g>
+</svg>
