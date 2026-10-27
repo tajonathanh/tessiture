@@ -81,10 +81,13 @@ class Settings:
             raise ValueError(f"teams must be two of {sorted(TEAMS)}, got {self.teams!r}")
         if self.phase not in PHASES:
             raise ValueError(f"phase must be one of {sorted(PHASES)}, got {self.phase!r}")
-        if self.secure_cookie:  # production: the privacy notice must name who runs the app and how to reach them
-            for name in ("contact_email", "operator_name"):
-                if not getattr(self, name).strip():
-                    raise ValueError(f"{name.upper()} is empty: the privacy notice needs it in production")
+        if self.secure_cookie and not self.operator_name.strip():  # production: the notice must name who runs it
+            raise ValueError("OPERATOR_NAME is empty: the privacy notice needs it in production")
+
+    @property
+    def study_open(self) -> bool:
+        """No contact address yet = preview mode: the app works but nobody can consent and nothing is logged."""
+        return bool(self.contact_email.strip())
 
     @classmethod
     def from_env(cls, **overrides) -> "Settings":
@@ -215,8 +218,11 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
     rng_factory = rng_factory or (lambda: random.Random(secrets.randbits(64)))
     matcher = Matcher(models.tracks)
     limiter = RateLimiter(LIMITS)
+    contact = (html.escape(settings.contact_email) if settings.study_open else
+               "not published yet. No data is collected until it is / pas encore publié, aucune donnée "
+               "n'est collectée d'ici là")
     privacy = (STATIC / "privacy.html").read_text(encoding="utf-8").replace(
-        "{{CONTACT_EMAIL}}", html.escape(settings.contact_email)).replace(
+        "{{CONTACT_EMAIL}}", contact).replace(
         "{{OPERATOR_NAME}}", html.escape(settings.operator_name)).replace(
         "{{CONSENT_VERSION}}", html.escape(settings.consent_version))
 
@@ -245,7 +251,7 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
             version = await run_in_threadpool(store.consent_version_of, raw) if _valid_uuid(raw) else None
             if version is None:
                 stale = True  # deleted, purged or forged: no consent
-            elif version == settings.consent_version:
+            elif version == settings.consent_version and settings.study_open:
                 uid = raw
                 await run_in_threadpool(store.touch, uid)
             else:
@@ -279,6 +285,8 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
     async def consent(request: Request):
         if (r := limited(request, "consent")) is not None:
             return r
+        if not settings.study_open:
+            return _err(409, "The study isn't open yet. You can use the app now without logging.")
         uid = request.state.uid
         if uid is None and request.state.outdated_uid is not None:
             uid = request.state.outdated_uid
@@ -298,7 +306,8 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
     def status(request: Request):
         if (r := limited(request, "status")) is not None:
             return r
-        return {"consent_version": settings.consent_version, "consented": request.state.uid is not None}
+        return {"consent_version": settings.consent_version, "consented": request.state.uid is not None,
+                "study_open": settings.study_open}
 
     @app.post("/api/decline")
     async def decline(request: Request):

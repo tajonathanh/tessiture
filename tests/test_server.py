@@ -451,7 +451,7 @@ def test_settings_reject_bad_teams(monkeypatch):
         Settings.from_env()
 
 
-@pytest.mark.parametrize("missing", sorted(REQUIRED_ENV))
+@pytest.mark.parametrize("missing", sorted(set(REQUIRED_ENV) - {"CONTACT_EMAIL"}))  # no email = preview mode
 def test_settings_from_env_refuses_empty_required(monkeypatch, missing):
     for k, v in REQUIRED_ENV.items():
         monkeypatch.setenv(k, "" if k == missing else v)
@@ -459,11 +459,40 @@ def test_settings_from_env_refuses_empty_required(monkeypatch, missing):
         Settings.from_env()
 
 
-@pytest.mark.parametrize("field", ["contact_email", "operator_name"])
-def test_production_settings_need_contact_and_operator(field):
-    with pytest.raises(ValueError, match=field.upper()):
-        make_settings(secure_cookie=True, **{field: "  "})
-    make_settings(secure_cookie=False, **{field: ""})  # tests / local http only
+def test_production_settings_need_operator():
+    with pytest.raises(ValueError, match="OPERATOR_NAME"):
+        make_settings(secure_cookie=True, operator_name="  ")
+    make_settings(secure_cookie=False, operator_name="")  # tests / local http only
+
+
+def test_no_contact_email_is_preview_mode_not_an_error():
+    assert make_settings(secure_cookie=True, contact_email="").study_open is False
+    assert make_settings(secure_cookie=True).study_open is True
+
+
+def test_preview_mode_refuses_consent_and_stores_nothing(store):
+    c = make_client(store, contact_email="")
+    assert c.get("/api/status").json() == {"consent_version": "1", "consented": False, "study_open": False}
+    r = c.post("/api/consent", json={})
+    assert r.status_code == 409 and "isn't open yet" in r.json()["error"] and "uid" not in c.cookies
+    assert c.post("/api/recommend", json={"songs": SONGS, "log": True}).json()["list_id"] is None
+    assert rows(store, "users") == [] and rows(store, "lists") == []
+    page = c.get("/privacy").text
+    assert "{{CONTACT_EMAIL}}" not in page and "No data is collected until" in page
+
+
+def test_preview_mode_ignores_an_earlier_consent_but_still_deletes(store):
+    uid = make_client(store).post("/api/consent", json={}).cookies["uid"]  # consented while the study was open
+    c = make_client(store, contact_email="")
+    c.cookies.set("uid", uid)
+    assert c.get("/api/status").json()["consented"] is False
+    assert c.post("/api/recommend", json={"songs": SONGS, "log": True}).json()["list_id"] is None
+    assert rows(store, "lists") == []
+    assert c.delete("/api/me").status_code == 204 and rows(store, "users") == []
+
+
+def test_status_reports_study_open(client):
+    assert client.get("/api/status").json()["study_open"] is True
 
 
 def test_cli_serve(monkeypatch, tmp_path):
@@ -574,9 +603,9 @@ def test_csp_header_on_pages_and_api(client):
 
 def test_status_reports_version_and_consent(client):
     r = client.get("/api/status")
-    assert r.status_code == 200 and r.json() == {"consent_version": "1", "consented": False}
+    assert r.status_code == 200 and r.json() == {"consent_version": "1", "consented": False, "study_open": True}
     consent(client)
-    assert client.get("/api/status").json() == {"consent_version": "1", "consented": True}
+    assert client.get("/api/status").json() == {"consent_version": "1", "consented": True, "study_open": True}
 
 
 def test_consent_response_carries_version(client):
@@ -588,7 +617,7 @@ def test_stale_consent_version_is_not_consent(store):
     uid = consent(old)
     new = make_client(store, consent_version="2")
     new.cookies.set("uid", uid)
-    assert new.get("/api/status").json() == {"consent_version": "2", "consented": False}
+    assert new.get("/api/status").json() == {"consent_version": "2", "consented": False, "study_open": True}
     r = recommend(new)
     assert r.status_code == 200 and r.json()["list_id"] is None
     assert rows(store, "lists") == []
