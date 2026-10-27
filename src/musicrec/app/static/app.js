@@ -163,6 +163,11 @@
     try {
       const r = await fetchWake("/api/consent", jsonPost(ref ? { ref: ref.slice(0, 64) } : {}), "consent-status", false);
       const data = await readJson(r);
+      if (r.status === 409) {  // preview mode: no contact address published yet, so the study is closed
+        showError("consent-error", "The study isn't open yet. You can use the app now without logging. / "
+          + "L'étude n'est pas encore ouverte : vous pouvez utiliser l'app sans enregistrement.");
+        return;
+      }
       if (!r.ok || !data || typeof data.consent_version !== "string") throw new Error(String(r.status));
       serverVersion = data.consent_version;
       store.set(K_CONSENT, "agreed:" + serverVersion);
