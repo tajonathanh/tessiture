@@ -320,3 +320,11 @@ input[type="file"] { font: inherit; max-width: 100%; margin-bottom: var(--space-
   .lang-page:has(#fr:target) .to-en { display: inline; }
   .lang-page:has(#fr:target) #en, .lang-page:has(#fr:target) .to-fr { display: none; }
 }
+
+/* Language: the consent screen keeps both notices in the page and shows the visitor's language
+   (before the script runs, both stay visible) */
+:root[data-ui="fr"] .notice[lang="en"], :root[data-ui="en"] .notice[lang="fr"] { display: none; }
+.lang-btn { font-size: var(--text-sm); }
+/* the country box says what it is: Apple Music's catalogue, not the interface language */
+.sf-label { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-sm); color: var(--color-muted-fg); }
+@media (max-width: 480px) { .sf-text { display: none; } }
