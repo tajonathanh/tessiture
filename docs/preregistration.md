@@ -85,7 +85,7 @@ Users who withdraw consent later keep their pre-withdrawal lists in the analysis
 
 ## Limitations
 
-- Reason lines differ by source (spec Â§5.4), so a careful user could infer which model produced a card.
+- Reason lines differ by source (spec §5.4), so a careful user could infer which model produced a card.
 
 ## After the study
 
