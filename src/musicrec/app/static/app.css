@@ -324,7 +324,21 @@ input[type="file"] { font: inherit; max-width: 100%; margin-bottom: var(--space-
 /* Language: the consent screen keeps both notices in the page and shows the visitor's language
    (before the script runs, both stay visible) */
 :root[data-ui="fr"] .notice[lang="en"], :root[data-ui="en"] .notice[lang="fr"] { display: none; }
-.lang-btn { font-size: var(--text-sm); }
+.lang-btn, .saved-btn { font-size: var(--text-sm); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ico { width: 18px; height: 18px; flex: none; }
+.lang-btn .short { display: none; }
+.brand { white-space: nowrap; }
 /* the country box says what it is: Apple Music's catalogue, not the interface language */
 .sf-label { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-sm); color: var(--color-muted-fg); }
-@media (max-width: 480px) { .sf-text { display: none; } }
+/* phones: globe + EN/FR, music note + country, heart + count; the words stay for screen readers */
+@media (max-width: 480px) {
+  .sf-text { display: none; }
+  .lang-btn .long { display: none; }
+  .lang-btn .short { display: inline; }
+  .saved-word {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+  .topbar { gap: var(--space-1); }
+  .topbar-right { gap: var(--space-1); }
+}
