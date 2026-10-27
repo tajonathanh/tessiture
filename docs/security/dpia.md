@@ -2,14 +2,14 @@
 type: dpia
 created: 2026-10-27
 tags: [project, music, rgpd, security]
-statut: brouillon pour relecture par le DPO
+statut: document interne de l'opérateur (relecture externe facultative)
 ---
 
 # AIPD allégée et fiche de registre : Tessiture
 
 Brouillon suivant la structure de la méthode PIA de la CNIL (contexte, principes fondamentaux, risques, plan
-d'action). À faire relire par le délégué à la protection des données (DPO) de CPE Lyon **avant l'ouverture de
-l'étude** (variable CONTACT_EMAIL sur Render). Rien n'est collecté aujourd'hui (mode aperçu).
+d'action). Projet personnel : l'opérateur est seul responsable de traitement, aucune relecture n'est obligatoire. Une
+relecture par un enseignant ou le DPO de l'école reste possible à titre de conseil. Rien n'est collecté aujourd'hui (mode aperçu).
 
 ## 1. Fiche de registre (art. 30)
 
@@ -53,7 +53,7 @@ faite par prudence et parce qu'il s'agit de recherche. **Au DPO de confirmer.**
 - **Information** : notice bilingue versionnée ; changer la version oblige à redonner son consentement.
 - **Consentement** : libre (l'app fonctionne sans), spécifique, retirable (« Use without logging » le retire).
 - **Âge** : en France, un mineur de moins de 15 ans ne peut pas consentir seul à un service de la société de
-  l'information (art. 8 RGPD, art. 45 de la loi Informatique et Libertés). **Écart ouvert**, voir le plan d'action.
+  l'information (art. 8 RGPD, art. 45 de la loi Informatique et Libertés). Pas de vérification d'âge : risque accepté par l'opérateur, voir le plan d'action.
 
 ## 4. Risques pour les personnes
 
@@ -68,9 +68,9 @@ faite par prudence et parce qu'il s'agit de recherche. **Au DPO de confirmer.**
 
 | # | Action | Pour qui | État |
 |---|---|---|---|
-| 1 | Ajouter « J'ai 15 ans ou plus » à l'écran de consentement, et passer CONSENT_VERSION à 2 | opérateur | **à décider** |
+| 1 | Vérification d'âge (15 ans) | opérateur | **écartée le 2026-10-27, risque accepté** : un consentement donné par un mineur de moins de 15 ans ne serait pas valable ; ses données seraient supprimées dès que l'opérateur en a connaissance |
 | 2 | Nommer Cloudflare dans la notice, comme réseau d'entrée de Render qui voit les adresses IP | opérateur | **à faire** avant l'ouverture |
 | 3 | Rôle Neon à droits minimaux (`neon-app-role.sql`) | opérateur | à faire |
 | 4 | 2FA sur GitHub, Render, Neon | opérateur | à confirmer |
-| 5 | Relecture de ce document par le DPO de CPE Lyon ; inscription au registre de l'école si le DPO le demande | DPO | à demander |
+| 5 | Relecture externe (facultative : projet personnel, pas un projet CPE) | opérateur | facultatif |
 | 6 | Procédure de violation de données | opérateur | fait : `breach-runbook.md` |
