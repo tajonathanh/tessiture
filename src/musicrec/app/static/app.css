@@ -310,3 +310,13 @@ input[type="file"] { font: inherit; max-width: 100%; margin-bottom: var(--space-
 .prose h2 { margin-top: var(--space-6); }
 .prose li { margin-bottom: var(--space-1); }
 .prose hr { border: 0; border-top: 1px solid var(--color-border); margin: var(--space-7) 0; }
+
+/* Privacy notice: one language at a time, switched by #fr / #en (no script: the CSP allows none inline).
+   Without :has() support both languages stay visible, as before. */
+@supports not selector(:has(a)) { .lang-page article { scroll-margin-top: 80px; } }  /* clear the sticky bar */
+@supports selector(:has(a)) {
+  .lang-page #fr, .lang-page .to-en { display: none; }
+  .lang-page:has(#fr:target) #fr { display: block; }
+  .lang-page:has(#fr:target) .to-en { display: inline; }
+  .lang-page:has(#fr:target) #en, .lang-page:has(#fr:target) .to-fr { display: none; }
+}

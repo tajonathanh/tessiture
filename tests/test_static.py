@@ -47,6 +47,15 @@ def test_brand_name_and_logo():
         assert 'src="/static/logo.svg"' in page, name
 
 
+def test_privacy_language_switch():
+    # One language at a time via :target (the CSP allows no inline script); each link flips to the other one
+    page, css = _read("privacy.html"), _read("app.css")
+    assert '<body class="lang-page">' in page
+    assert 'href="#fr" lang="fr" class="to-fr"' in page and 'href="#en" lang="en" class="to-en"' in page
+    assert "@supports selector(:has(a))" in css  # without :has, both languages stay visible, never neither
+    assert ".lang-page:has(#fr:target) #en" in css
+
+
 def test_no_inline_scripts_or_styles():
     for name in ("index.html", "privacy.html"):
         page = _read(name)
