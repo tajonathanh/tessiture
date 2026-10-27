@@ -7,6 +7,7 @@ team picked a track."""
 
 import html
 import json
+import logging
 import os
 import random
 import secrets
@@ -407,5 +408,12 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
 
 
 def app_from_env() -> FastAPI:
-    """For `uvicorn --factory musicrec.app.server:app_from_env`."""
+    """The deploy entry point. Start command (one worker; never an access log, it would record client IPs):
+
+    `uv run --no-sync uvicorn musicrec.app.server:app_from_env --factory --host 0.0.0.0 --port $PORT
+    --no-access-log --workers 1`
+
+    The uvicorn access logger is also switched off here, so a start command without --no-access-log still
+    logs no IP address."""
+    logging.getLogger("uvicorn.access").disabled = True
     return create_app(Settings.from_env())

@@ -642,3 +642,32 @@ def test_decline_requires_json(client):
 def test_privacy_page_shows_consent_version(store):
     r = make_client(store, consent_version="7").get("/privacy")
     assert "{{CONSENT_VERSION}}" not in r.text and "Version 7" in r.text
+
+
+# --- deploy entry point ------------------------------------------------------------------------
+
+@pytest.fixture
+def prod_env(tmp_path, monkeypatch):
+    """Environment for app_from_env with fake models (no artefacts on disk)."""
+    monkeypatch.setattr(server.Models, "load", staticmethod(lambda path: FakeModels()))
+    env = {"DATABASE_URL": f"sqlite:///{(tmp_path / 'env.db').as_posix()}", "ARTIFACTS_DIR": str(tmp_path),
+           "CONTACT_EMAIL": "me@example.org", "OPERATOR_NAME": "Jonathan T."}
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    return env
+
+
+def test_app_from_env_disables_uvicorn_access_log(prod_env):
+    import logging
+
+    access = logging.getLogger("uvicorn.access")
+    access.disabled = False
+    try:
+        server.app_from_env()
+        assert access.disabled is True  # client IPs must never reach a log, whatever the start command
+    finally:
+        access.disabled = False
+
+
+def test_app_from_env_docstring_has_no_access_log():
+    assert "--no-access-log" in server.app_from_env.__doc__
