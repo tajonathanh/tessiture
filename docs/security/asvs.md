@@ -53,7 +53,7 @@ Status: **met** (evidence given), **gap** (open, with the plan), **n/a** (why).
 | 5.2.3 | Archive size limits | met | The only archive is the build-time model zip, now pinned by hash (trusted input) |
 | 7.3.1, 7.3.2 | Inactivity and absolute lifetime | met (documented decision) | Not an authenticated session: a consent pseudonym. Cookie 400 days; server deletes users inactive 12 months (`RETENTION_DAYS`) |
 | 12.3.1, 12.3.2 | TLS to backends, certs validated | met | DATABASE_URL carries `sslmode=require`; `requests` verifies certificates by default |
-| 13.2.3 | No default credentials between components | **gap** | App uses `neondb_owner`. Fix: [neon-app-role.sql](neon-app-role.sql) |
+| 13.2.3 | No default credentials between components | **met once DATABASE_URL is switched** | SQL-created role `tessiture_rw`, verified 2026-10-27: no admin flags, not in neon_superuser, CREATE TABLE denied ([neon-app-role.sql](neon-app-role.sql)) |
 | 13.2.4, 13.2.5 | Outbound allowlist | met | Only api.deezer.com (fixed host, numeric id), and GitHub at build time |
 | 13.3.1, 13.3.2 | Secrets managed, least privilege | partial | DATABASE_URL lives in Render's env (not in git; gitleaks in CI). Least privilege waits on 13.2.3 |
 | 13.4.2, 13.4.5 | No debug, no exposed docs | met | `docs_url=None, redoc_url=None, openapi_url=None`; uvicorn without `--reload` |

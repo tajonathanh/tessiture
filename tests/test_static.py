@@ -32,6 +32,8 @@ def test_privacy_page_content():
     p = _read("privacy.html")
     for needle in ("12", "CNIL", "Frankfurt", "{{CONTACT_EMAIL}}", "{{OPERATOR_NAME}}"):
         assert needle in p, needle
+    # Render's edge network sees every visitor's IP address, so the notice names it (DPIA action 2)
+    assert p.count("Cloudflare") >= 2  # English and French
 
 
 def test_no_inline_scripts_or_styles():
