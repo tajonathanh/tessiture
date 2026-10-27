@@ -21,6 +21,7 @@ FEW_CLUSTERS = 10
 NEON_FREE_BYTES = 512 * 1024 ** 2
 STORAGE_WARN_SHARE = 0.70
 WITHDRAWN = "withdrawn"
+THINKALOUD = "thinkaloud"  # pre-registered exclusion 2: joined with ?ref=thinkaloud
 
 SCHEMA = {
     "users": {"user_id": pl.String, "created_at": pl.Datetime, "consent_at": pl.Datetime,
@@ -130,6 +131,25 @@ def bot_users(tables: dict) -> set[str]:
     return set(per_day["user_id"].to_list()) | set(fast["user_id"].to_list())
 
 
+def thinkaloud_users(tables: dict) -> set[str]:
+    u = _prep(tables)["users"]
+    return set(u.filter(pl.col("cohort") == THINKALOUD)["user_id"].to_list())
+
+
+def in_window(tables: dict, since: datetime | None = None, until: datetime | None = None) -> dict:
+    """Only the lists created in [since, until) (naive UTC), with their slots and events. Users and survey
+    answers are kept. The study window is applied before every other step."""
+    t = _prep(tables)
+    keep = t["lists"]
+    if since is not None:
+        keep = keep.filter(pl.col("created_at") >= since)
+    if until is not None:
+        keep = keep.filter(pl.col("created_at") < until)
+    ids = keep.select("list_id")
+    return t | {"lists": keep, "slots": t["slots"].join(ids, on="list_id", how="semi"),
+                "events": t["events"].join(ids, on="list_id", how="semi")}
+
+
 def _team_saves(t: dict) -> pl.DataFrame:
     saved = final_saves(t["events"]).join(t["slots"].select(*CARD, "team"), on=CARD)
     return saved.group_by("list_id").agg((pl.col("team") == "A").sum().alias("saves_a"),
@@ -137,10 +157,10 @@ def _team_saves(t: dict) -> pl.DataFrame:
 
 
 def decisive_lists(tables: dict, phase: str, bots: set[str] | None = None) -> pl.DataFrame:
-    """Model-path lists of the phase, bots excluded, where the teams' final saves differ.
+    """Model-path lists of the phase, bots and think-aloud users excluded, where the teams' final saves differ.
     winner is "B" (challenger) or "A" (incumbent)."""
     t = _prep(tables)
-    bots = bot_users(t) if bots is None else bots
+    bots = (bot_users(t) if bots is None else bots) | thinkaloud_users(t)
     lists = t["lists"].filter((pl.col("phase") == phase) & (pl.col("path") == "model")
                               & ~pl.col("user_id").is_in(list(bots)))
     df = (lists.select("list_id", "user_id").join(_team_saves(t), on="list_id", how="left")
@@ -314,17 +334,23 @@ def _md_table(df: pl.DataFrame) -> list[str]:
 
 
 def write_app_report(tables: dict, out: Path, phase: str, teams, db_size_bytes: int | None = None,
-                     storage_limit_bytes: int = NEON_FREE_BYTES, n_boot: int = 10_000, seed: int = 42) -> Path:
-    """Writes out/report.md and every table as CSV; returns the report path."""
+                     storage_limit_bytes: int = NEON_FREE_BYTES, n_boot: int = 10_000, seed: int = 42,
+                     since: datetime | None = None, until: datetime | None = None) -> Path:
+    """Writes out/report.md and every table as CSV; returns the report path. since/until (naive UTC) keep only
+    the lists created in [since, until), before anything else is computed."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     a, b = _teams(teams)
-    t = _prep(tables)
+    t = in_window(tables, since, until)
     bots = bot_users(t)
+    thinkaloud = thinkaloud_users(t)
     phase_lists = t["lists"].filter(pl.col("phase") == phase)
-    lists = phase_lists.filter(~pl.col("user_id").is_in(list(bots)))
+    lists = phase_lists.filter(~pl.col("user_id").is_in(list(bots | thinkaloud)))
 
     d = decisive_lists(t, phase, bots)
+    stamp = lambda ts: "open" if ts is None else f"{ts:%Y-%m-%dT%H:%M}Z"  # noqa: E731
+    window = ("Window: all lists (no --since / --until)" if since is None and until is None else
+              f"Window: lists created from {stamp(since)} (inclusive) to {stamp(until)} (exclusive), UTC")
     est, lo, hi = cluster_bootstrap(d, n_boot, seed)
     n_users = d["user_id"].n_unique()
     start = phase_lists["created_at"].min()
@@ -358,8 +384,8 @@ def write_app_report(tables: dict, out: Path, phase: str, teams, db_size_bytes: 
     title = "A/A gate" if phase == "aa" else "Logging checks"
     L = [f"# App study report: phase `{phase}`", "",
          f"Generated {datetime.now():%Y-%m-%d %H:%M}. Team A = **{a}** (incumbent), team B = **{b}** (challenger).",
-         "", f"## Primary: {b} win rate over decisive lists", "",
-         f"- Decisive lists: {d.height} (model-path, team saves differ; bots excluded)",
+         "", f"{window}. Applied to lists.created_at before every other step.", "", f"## Primary: {b} win rate over decisive lists", "",
+         f"- Decisive lists: {d.height} (model-path, team saves differ; bots and think-aloud users excluded)",
          f"- Users (clusters): {n_users}",
          f"- {b} win rate: {_f(est)}, 95% CI [{_f(lo)}, {_f(hi)}] "
          f"(user-level cluster bootstrap, {n_boot:,} resamples, seed {seed})",
@@ -375,7 +401,9 @@ def write_app_report(tables: dict, out: Path, phase: str, teams, db_size_bytes: 
           f"- Bot users excluded (> {BOT_LISTS_PER_DAY} lists in a UTC day by server time, or saves on "
           f"> {BOT_FAST_CARDS} cards of one list within {BOT_FAST_SECONDS} s of the card's impression by the "
           f"device clock, server time when the client time is unreadable): {len(bots)} "
-          f"({phase_lists.height - lists.height} lists)",
+          f"({phase_lists.filter(pl.col('user_id').is_in(list(bots))).height} lists)",
+          f"- Think-aloud users excluded (cohort {THINKALOUD}; their data is deleted with `musicrec purge-cohort`): "
+          f"{len(thinkaloud)} ({phase_lists.filter(pl.col('user_id').is_in(list(thinkaloud))).height} lists)",
           f"- Non-model lists (artist_fallback / popular) left out of the primary metric: "
           f"{lists.filter(pl.col('path') != 'model').height}",
           f"- Users who withdrew consent later ({WITHDRAWN}): {withdrawn.len()}; their {withdrawn_lists} "

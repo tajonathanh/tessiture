@@ -142,3 +142,27 @@ def test_malformed_events_skipped_not_fatal(store):
            ev("b7", lid, value=10**400), ev("b8", lid, pos=10**12), ev("b9", lid, pos=-1)]
     assert store.save_events(u, [ev("ok", lid, value=2.5)] + bad) == 1
     assert store.export_tables()["events"]["event_id"].to_list() == ["ok"]
+
+
+def test_purge_cohort_removes_all_rows_of_that_cohort(store):
+    ta, tlid = mk_list(store, "thinkaloud")
+    keep, klid = mk_list(store, "invited")
+    store.save_events(ta, [ev("e1", tlid)])
+    store.save_events(keep, [ev("e2", klid)])
+    store.save_survey(ta, {"q": 1})
+    assert store.purge_cohort("thinkaloud") == 1
+    t = store.export_tables()
+    assert t["users"]["user_id"].to_list() == [keep]
+    assert t["lists"]["list_id"].to_list() == [klid] and t["slots"].height == 3
+    assert t["events"]["event_id"].to_list() == ["e2"] and t["survey"].height == 0
+
+
+def test_cli_purge_cohort(tmp_path, capsys):
+    url = f"sqlite:///{tmp_path / 'c.db'}"
+    s = Store(url)
+    s.init_schema()
+    s.create_user("thinkaloud", "v1")
+    keep = s.create_user("public", "v1")
+    cli.main(["purge-cohort", "--db", url, "--cohort", "thinkaloud"])
+    assert "purged 1" in capsys.readouterr().out
+    assert s.export_tables()["users"]["user_id"].to_list() == [keep]

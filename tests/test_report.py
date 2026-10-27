@@ -399,3 +399,55 @@ def test_report_warns_when_teams_do_not_match_log(tmp_path):
     assert "does not match the logged team sources (B=cooc_b)" in text
     text = write_app_report(tables, tmp_path / "ok", "aa", "cooc,cooc_b", n_boot=100).read_text(encoding="utf-8")
     assert "does not match" not in text
+
+
+# --- exclusions: think-aloud cohort, study window ---------------------------------------------
+
+def test_thinkaloud_users_excluded_from_primary_metric(tmp_path):
+    log = study_log(12, 3, 0.8)
+    ta = log.user("ta", cohort="thinkaloud")
+    for k in range(5):
+        log.add_list(ta, 2, 1, at=T0 + timedelta(hours=k))  # cooc wins every think-aloud list
+    tables = log.tables()
+    d = decisive_lists(tables, "study")
+    assert "ta" not in d["user_id"].to_list() and d.height == 36
+    text = write_app_report(tables, tmp_path, "study", TEAMS, n_boot=100).read_text(encoding="utf-8")
+    assert "Decisive lists: 36" in text and "Think-aloud users excluded" in text
+
+
+def test_report_window_since_until(tmp_path):
+    log = Log()
+    uid = log.user("u1")
+    early = log.add_list(uid, 1, 2, at=T0 - timedelta(days=1))  # pre-launch test list
+    inside = log.add_list(uid, 1, 2, at=T0 + timedelta(hours=1))
+    late = log.add_list(uid, 1, 2, at=T0 + timedelta(days=30))
+    tables = log.tables()
+    text = write_app_report(tables, tmp_path, "study", TEAMS, n_boot=100, since=T0,
+                            until=T0 + timedelta(days=21)).read_text(encoding="utf-8")
+    assert "Decisive lists: 1" in text
+    assert "2026-11-02T09:00Z" in text and "2026-11-23T09:00Z" in text
+    dl = pl.read_csv(tmp_path / "decisive_lists.csv")["list_id"].to_list()
+    assert dl == [inside] and early not in dl and late not in dl
+    # events of out-of-window lists are dropped before anything else
+    assert set(pl.read_csv(tmp_path / "events.csv")["list_id"].to_list()) == {inside}
+    text = write_app_report(tables, tmp_path / "all", "study", TEAMS, n_boot=100).read_text(encoding="utf-8")
+    assert "Decisive lists: 3" in text and "Window: all lists" in text
+
+
+def test_cli_app_report_window_and_post_phase(tmp_path):
+    from musicrec import cli
+    from musicrec.app.lists import BuiltList, Slot
+    from musicrec.app.store import Store
+
+    url = f"sqlite:///{(tmp_path / 'app.db').as_posix()}"
+    store = Store(url)
+    store.init_schema()
+    uid = store.create_user("public", "v1")
+    slots = [Slot(p, f"t{p}", "random" if c == "R" else TEAMS["AB".index(c)], None if c == "R" else c,
+                  None, None) for p, c in enumerate(LAYOUT)]
+    store.save_list(uid, "post", BuiltList("model", slots), 3, 2, ["a"], "fr")
+    cli.main(["app-report", "--db", url, "--phase", "post", "--since", "2000-01-01T00:00Z",
+              "--until", "2100-01-01T00:00:00+00:00", "--out", str(tmp_path / "out"), "--n-boot", "50"])
+    (run,) = (tmp_path / "out").iterdir()
+    text = (run / "report.md").read_text(encoding="utf-8")
+    assert "phase `post`" in text and "2000-01-01T00:00Z" in text and "2100-01-01T00:00Z" in text

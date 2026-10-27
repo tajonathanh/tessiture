@@ -39,7 +39,8 @@ COOKIE = "uid"
 COOKIE_MAX_AGE = 400 * 24 * 3600
 LIMITS = {"import": 10, "recommend": 20, "events": 120, "consent": 10, "survey": 10, "status": 60}
 TEAMS = {"cooc", "cooc_b", "als"}
-PHASES = {"aa", "study"}
+PHASES = {"aa", "study", "post"}  # post: after the study, the winner keeps being interleaved
+THINKALOUD = "thinkaloud"  # ?ref=thinkaloud: pre-registered exclusion, deleted with `musicrec purge-cohort`
 UPLOAD_CAP = MAX_BYTES + 64_000  # the file itself may be MAX_BYTES; leave room for multipart framing
 JSON_CAP = 256_000
 SURVEY_CAP = 16_000
@@ -247,7 +248,8 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
             body = await _read_capped(request, 4096)
             data = _json(body) if body else None
             ref = data.get("ref") if isinstance(data, dict) else None
-            cohort = "invited" if isinstance(ref, str) and ref.strip() else "public"
+            ref = ref.strip() if isinstance(ref, str) else ""
+            cohort = THINKALOUD if ref == THINKALOUD else "invited" if ref else "public"
             uid = await run_in_threadpool(store.create_user, cohort, settings.consent_version)
         resp = JSONResponse({"consented": True, "consent_version": settings.consent_version})
         set_cookie(resp, uid)

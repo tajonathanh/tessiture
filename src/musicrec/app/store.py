@@ -22,7 +22,7 @@ users = sa.Table(
     sa.Column("created_at", sa.DateTime, nullable=False),
     sa.Column("consent_at", sa.DateTime, nullable=False),
     sa.Column("consent_version", sa.String, nullable=False),
-    sa.Column("cohort", sa.String, nullable=False),  # invited | public
+    sa.Column("cohort", sa.String, nullable=False),  # invited | public | thinkaloud
     sa.Column("last_active_at", sa.DateTime, nullable=False),
 )
 lists = sa.Table(
@@ -30,7 +30,7 @@ lists = sa.Table(
     sa.Column("list_id", sa.String, primary_key=True),
     sa.Column("user_id", sa.String, nullable=False, index=True),
     sa.Column("created_at", sa.DateTime, nullable=False),
-    sa.Column("phase", sa.String, nullable=False),  # aa | study
+    sa.Column("phase", sa.String, nullable=False),  # aa | study | post
     sa.Column("path", sa.String, nullable=False),  # model | artist_fallback | popular
     sa.Column("n_seeds_in", sa.Integer, nullable=False),
     sa.Column("n_seeds_matched", sa.Integer, nullable=False),
@@ -65,6 +65,7 @@ survey = sa.Table(
     sa.Column("created_at", sa.DateTime, nullable=False),
 )
 TABLES = [users, lists, slots, events, survey]
+COHORTS = ("invited", "public", "thinkaloud")
 
 
 def _now() -> datetime:
@@ -116,7 +117,7 @@ class Store:
         md.create_all(self.engine)
 
     def create_user(self, cohort: str, consent_version: str) -> str:
-        if cohort not in ("invited", "public"):
+        if cohort not in COHORTS:
             raise ValueError(f"unknown cohort {cohort!r}")
         uid, now = str(uuid.uuid4()), _now()
         with self.engine.begin() as c:
@@ -200,6 +201,15 @@ class Store:
     def delete_user(self, user_id: str) -> None:
         with self.engine.begin() as c:
             self._delete_users(c, [user_id])
+
+    def purge_cohort(self, cohort: str) -> int:
+        """Deletes every user of the cohort with all their rows (think-aloud users: data deleted after the
+        session). Returns the number of users deleted."""
+        with self.engine.begin() as c:
+            ids = [r[0] for r in c.execute(sa.select(users.c.user_id).where(users.c.cohort == cohort))]
+            if ids:
+                self._delete_users(c, ids)
+            return len(ids)
 
     def purge_inactive(self, before: datetime) -> int:
         if before.tzinfo is not None:

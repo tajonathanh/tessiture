@@ -671,3 +671,19 @@ def test_app_from_env_disables_uvicorn_access_log(prod_env):
 
 def test_app_from_env_docstring_has_no_access_log():
     assert "--no-access-log" in server.app_from_env.__doc__
+
+
+def test_consent_cohort_allowlist(store):
+    cohorts = []
+    for body in ({"ref": "thinkaloud"}, {"ref": "friends"}, {"ref": " "}, {}):
+        c = make_client(store)
+        uid = consent(c, **body)
+        cohorts.append({r["user_id"]: r["cohort"] for r in rows(store, "users")}[uid])
+    assert cohorts == ["thinkaloud", "invited", "public", "public"]
+
+
+def test_post_phase_accepted(store):
+    c = make_client(store, phase="post")
+    consent(c)
+    recommend(c)
+    assert [r["phase"] for r in rows(store, "lists")] == ["post"]

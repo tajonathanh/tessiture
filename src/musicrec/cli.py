@@ -1,5 +1,5 @@
 """musicrec download | prepare | evaluate | human-sheet | human-analyse | export-models | purge-inactive | serve
-| app-report"""
+| app-report | purge-cohort | simulate-study"""
 
 import argparse
 import json
@@ -175,6 +175,22 @@ def cmd_purge_inactive(args) -> None:
     print(f"purged {n} users inactive since before {before:%Y-%m-%d}")
 
 
+def cmd_purge_cohort(args) -> None:
+    from musicrec.app.store import Store
+
+    n = Store(args.db).purge_cohort(args.cohort)
+    print(f"purged {n} users of cohort {args.cohort!r} and all their rows")
+
+
+def _utc(text: str) -> datetime:
+    """An ISO 8601 timestamp ('Z' or an offset; naive = UTC) as naive UTC."""
+    try:
+        ts = datetime.fromisoformat(text.strip()[:-1] + "+00:00" if text.strip().endswith(("Z", "z")) else text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not an ISO timestamp: {text!r} (e.g. 2026-11-02T09:00Z)")
+    return ts.astimezone(timezone.utc).replace(tzinfo=None) if ts.tzinfo else ts
+
+
 def cmd_app_report(args) -> None:
     from musicrec.app.store import Store
     from musicrec.study.report import write_app_report
@@ -182,7 +198,8 @@ def cmd_app_report(args) -> None:
     store = Store(args.db)
     out = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M%S")
     report = write_app_report(store.export_tables(), out, args.phase, args.teams,
-                              db_size_bytes=store.db_size_bytes(), n_boot=args.n_boot)
+                              db_size_bytes=store.db_size_bytes(), n_boot=args.n_boot,
+                              since=args.since, until=args.until)
     print(report.read_text(encoding="utf-8"))
 
 
@@ -265,11 +282,18 @@ def main(argv: list[str] | None = None) -> None:
 
     s = sub.add_parser("app-report", help="study verdict, A/A gate and CSV export from the app log")
     s.add_argument("--db", required=True, help="database URL (sqlite:///... or postgresql://...)")
-    s.add_argument("--phase", choices=["aa", "study"], required=True)
+    s.add_argument("--phase", choices=["aa", "study", "post"], required=True)
     s.add_argument("--teams", default="cooc,als", help="team A (incumbent),team B (challenger)")
     s.add_argument("--out", default=str(RESULTS_DIR / "app"))
     s.add_argument("--n-boot", type=int, default=10_000, help="bootstrap resamples")
+    s.add_argument("--since", type=_utc, help="UTC ISO timestamp: only lists created at or after it")
+    s.add_argument("--until", type=_utc, help="UTC ISO timestamp: only lists created before it")
     s.set_defaults(func=cmd_app_report)
+
+    s = sub.add_parser("purge-cohort", help="delete every user of a cohort (e.g. thinkaloud) and all their rows")
+    s.add_argument("--db", required=True, help="database URL (sqlite:///... or postgresql://...)")
+    s.add_argument("--cohort", required=True, choices=["thinkaloud", "invited", "public"])
+    s.set_defaults(func=cmd_purge_cohort)
 
     s = sub.add_parser("simulate-study", help="power of the pre-registered test for users x lists")
     s.add_argument("--users", default="5,10,20,40")

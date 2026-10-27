@@ -6,7 +6,7 @@ tags: [project, music, recommender-systems, study, preregistration]
 
 # Pre-registration: does ALS beat co-occurrence?
 
-Written before any phase-2 (study) data exists. It follows spec section 8. The git commit timestamp of this file is the evidence that the rule came before the data. It is committed again, unchanged except the two blank dates (study start and stop), on the day phase 2 starts.
+Written before any phase-2 (study) data exists. It follows spec section 8. The git commit timestamp of this file is the evidence that the rule came before the data. It is committed again, unchanged except the two blank timestamps (study start and stop), on the day phase 2 starts.
 
 ## Hypothesis
 
@@ -20,7 +20,7 @@ Each user gets 20-card lists: 18 team-draft interleaved cards (team A = cooc, th
 
 - A **decisive list** is a model-path study-phase list where the two teams got a different number of final saves (a save not later undone by an unsave; saves on random cards do not count).
 - Metric: the **ALS win rate** = decisive lists won by ALS / decisive lists.
-- Test: 95% percentile CI from a **user-level cluster bootstrap** (resample users with replacement, pool their decisive lists, 10,000 resamples, seed 42). Run by `musicrec app-report --phase study --teams cooc,als`.
+- Test: 95% percentile CI from a **user-level cluster bootstrap** (resample users with replacement, pool their decisive lists, 10,000 resamples, seed 42). Run by `musicrec app-report --phase study --teams cooc,als --since <start> --until <stop>` (the two timestamps under Stop rule; the window is applied to `lists.created_at` before every other step).
 
 ## Verdict rule
 
@@ -32,7 +32,7 @@ The report states the number of users and warns when it is under 10 ("few cluste
 
 ## Target N and power
 
-Decided by `musicrec simulate-study` (200 simulations per cell, `n_boot` = 1000 inside simulations, seed 0). The real `report.py` code (`decisive_lists`, `cluster_bootstrap`, `verdict`) decides each simulation. Power is the share of simulations with verdict "als wins" at a true mean ALS win rate of 0.65.
+Decided by `musicrec simulate-study` (200 simulations per cell, `n_boot` = 1000 inside simulations, seed 0). The conservative grid below is `musicrec simulate-study --user-sd 0.2 --uneven --users 5,10,20,40,60,80 --lists 5,10,20`; the reference grid is `musicrec simulate-study --users 5,10,20,40 --lists 5,10,20`. The real `report.py` code (`decisive_lists`, `cluster_bootstrap`, `verdict`) decides each simulation. Power is the share of simulations with verdict "als wins" at a true mean ALS win rate of 0.65.
 
 Assumptions, all of them guesses made before any data:
 - each user has a personal win probability drawn from Normal(0.65, user sd), clipped to [0, 1];
@@ -69,20 +69,24 @@ The target assumes Jonathan + friends + public users. **If expected recruitment 
 
 ## Stop rule
 
-One rule: **stop when the study phase has at least 180 decisive lists (counted exactly as `app-report` counts them, after all exclusions) contributed by at least 60 users, or at the end of day 21 of the study phase, whichever comes first. If the study stops at day 21 without both conditions met, the result is reported as directional, for these participants.** Interim `app-report` runs are for monitoring only.
+One rule: **stop when the study phase has at least 180 decisive lists (counted exactly as `app-report --phase study --teams cooc,als --since <start> --until <stop>` counts them, after all exclusions) contributed by at least 60 users, or at the end of day 21 of the study phase, whichever comes first. If the study stops at day 21 without both conditions met, the result is reported as directional, for these participants.** Interim `app-report` runs are for monitoring only.
 
-- Phase 2 start date: **____-__-__ (fill in on launch day)**
-- Stop date (start + 21 days): **____-__-__ (fill in on launch day)**
+- Phase 2 start (UTC): **`____-__-__T__:__Z` (fill in on launch day)**
+- Stop (start + 21 days, UTC): **`____-__-__T__:__Z` (fill in on launch day)**
 
 ## Exclusions
 
 1. Fallback lists (`artist_fallback`, `popular`): not model-path, left out of the primary metric.
-2. Think-aloud users (joined with `?ref=thinkaloud`); their data is deleted.
-3. Jonathan's pre-launch test lists: every list created before the study-phase start timestamp above (mechanical rule; phase `study` lists only count from that moment).
+2. Think-aloud users (joined with `?ref=thinkaloud`, logged as cohort `thinkaloud`): `app-report` leaves them out of the primary metric, and their data is deleted with `musicrec purge-cohort --db <url> --cohort thinkaloud`.
+3. Lists created before the study-start timestamp above (Jonathan's pre-launch test lists): applied mechanically with `app-report --since <start>`.
 4. Bots: more than 50 lists in one UTC day (server time), or a list with saves on more than 15 of its 20 cards, each within 10 s of that card's impression by the device clock.
 
 Users who withdraw consent later keep their pre-withdrawal lists in the analysis (report line states how many).
 
+## Limitations
+
+- Reason lines differ by source (spec Â§5.4), so a careful user could infer which model produced a card.
+
 ## After the study
 
-The winner (cooc if inconclusive) keeps being interleaved against ALS so the public app keeps producing an unbiased log for v3.
+The winner (cooc if inconclusive) keeps being interleaved against ALS so the public app keeps producing an unbiased log for v3. Those lists are logged with phase `post` (`PHASE=post`), so they never enter the study analysis.
