@@ -13,8 +13,8 @@ services:
         value: "3.12.8"
       - key: DATABASE_URL        # Neon pooled URL — set in the Render dashboard, never committed
         sync: false
-      - key: ARTIFACTS_URL       # zip of the model artefacts — set in the Render dashboard
-        sync: false
+      - key: ARTIFACTS_URL       # public, sha256-verified at build (see the repo's README)
+        value: https://github.com/tajonathanh/tessiture-models/raw/main/models-v1.zip
       - key: ARTIFACTS_DIR
         value: artifacts
       - key: PHASE
