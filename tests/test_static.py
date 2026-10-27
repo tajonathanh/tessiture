@@ -123,3 +123,12 @@ def test_every_card_starts_unsaved():
     body = _function_body(_read("app.js"), "buildCard")
     assert 'saveBtn.setAttribute("aria-pressed", "false")' in body
     assert "savedList(" not in body and "K_SAVED" not in body
+
+
+def test_apple_links_use_the_official_badge_artwork():
+    # Apple: "never create your own Apple Music badge" — both link sites use the downloaded SVG, unmodified
+    js = _read("app.js")
+    assert js.count("appleBadge(") >= 3  # the helper plus the card and Saved-list call sites
+    assert '"/static/apple-music-badge.svg"' in js and 'alt = "Listen on Apple Music"' in js
+    assert 'el("span", null, "Listen on Apple Music")' not in js
+    assert (STATIC / "apple-music-badge.svg").read_bytes() == (STATIC.parents[3] / "docs" / "apple-music-badge.svg").read_bytes()
