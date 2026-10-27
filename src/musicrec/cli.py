@@ -186,6 +186,18 @@ def cmd_app_report(args) -> None:
     print(report.read_text(encoding="utf-8"))
 
 
+def cmd_simulate_study(args) -> None:
+    from musicrec.study.simulate import power
+
+    users = [int(x) for x in args.users.split(",")]
+    lists = [int(x) for x in args.lists.split(",")]
+    print(f"power to detect an ALS win rate of {args.win_rate} ({args.sims} sims per cell)")
+    print("users/lists | " + " | ".join(f"{k:>5}" for k in lists))
+    for u in users:
+        cells = [power(u, k, args.win_rate, args.sims, args.seed) for k in lists]
+        print(f"{u:>13} | " + " | ".join(f"{c:5.2f}" for c in cells), flush=True)
+
+
 def cmd_serve(args) -> None:
     import uvicorn
 
@@ -257,6 +269,14 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--out", default=str(RESULTS_DIR / "app"))
     s.add_argument("--n-boot", type=int, default=10_000, help="bootstrap resamples")
     s.set_defaults(func=cmd_app_report)
+
+    s = sub.add_parser("simulate-study", help="power of the pre-registered test for users x lists")
+    s.add_argument("--users", default="5,10,20,40")
+    s.add_argument("--lists", default="5,10,20")
+    s.add_argument("--win-rate", type=float, default=0.65)
+    s.add_argument("--sims", type=int, default=200)
+    s.add_argument("--seed", type=int, default=0)
+    s.set_defaults(func=cmd_simulate_study)
 
     s = sub.add_parser("serve", help="run the web app")
     s.add_argument("--artifacts", help="model artefacts directory (default: $ARTIFACTS_DIR)")
