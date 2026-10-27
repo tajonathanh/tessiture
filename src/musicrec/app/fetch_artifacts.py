@@ -21,14 +21,19 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def fetch_artifacts(url: str, dest: Path, http=requests) -> dict:
-    """url → zip → dest/. Raises ArtifactError on a bad path, a missing file or a checksum mismatch."""
+def fetch_artifacts(url: str, dest: Path, sha256: str, http=requests) -> dict:
+    """url → zip → dest/. Raises ArtifactError on a bad path, a missing file or a checksum mismatch.
+
+    sha256 is the whole zip's digest, pinned outside the zip (render.yaml): the manifest inside only catches
+    corruption, since whoever can replace the zip can rewrite its manifest too."""
     dest = Path(dest)
     buf = io.BytesIO()
     with http.get(url, stream=True, timeout=120) as r:
         r.raise_for_status()
         for chunk in r.iter_content(chunk_size=1 << 20):
             buf.write(chunk)
+    if hashlib.sha256(buf.getbuffer()).hexdigest() != sha256.strip().lower():
+        raise ArtifactError(f"zip sha256 mismatch: {url} is not the pinned artefacts zip")
     dest.mkdir(parents=True, exist_ok=True)
     root = dest.resolve()
     with zipfile.ZipFile(buf) as z:

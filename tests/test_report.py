@@ -11,6 +11,7 @@ from musicrec.study.report import (
     cluster_bootstrap,
     decisive_lists,
     final_saves,
+    fragility,
     verdict,
     write_app_report,
 )
@@ -345,6 +346,56 @@ def test_aa_gate_handles_empty_log():
 
 
 # --- report ------------------------------------------------------------------------------------
+
+# --- scripted fake users (Sybil attack) --------------------------------------------------------
+
+def null_log():
+    """30 honest users, half leaning A and half B; overall exactly 0.5 and nobody one-sided."""
+    log = Log()
+    for u in range(30):
+        uid = log.user(f"u{u}")
+        n_b = 6 if u % 2 else 4
+        for k in range(10):
+            log.add_list(uid, *((1, 2) if k < n_b else (2, 1)), at=T0 + timedelta(hours=k))
+    return log
+
+
+def add_sybils(log, n, team="B", lists=5):
+    """A script with a fresh cookie per fake user, one list a day, human-paced saves (30 s), every list won by
+    `team`. The model zip is public, so a script can tell which team placed each card."""
+    for i in range(n):
+        uid = log.user(f"sybil{i}")
+        for k in range(lists):
+            log.add_list(uid, *((1, 2) if team == "B" else (2, 1)), at=T0 + timedelta(days=k))
+    return log
+
+
+def test_paced_sybils_evade_the_bot_rules_and_flip_the_verdict():
+    # Documents the threat the sensitivity check below exists for: the pre-registered bot rules miss it.
+    tables = add_sybils(null_log(), 15).tables()
+    assert bot_users(tables) == set()
+    d = decisive_lists(tables, "study")
+    _, lo, hi = cluster_bootstrap(d, n_boot=N_BOOT)
+    assert verdict(lo, hi, d.height, TEAMS) == "als wins"
+
+
+def test_report_warns_when_the_verdict_rests_on_one_sided_users(tmp_path):
+    honest = write_app_report(null_log().tables(), tmp_path / "h", "study", TEAMS, n_boot=N_BOOT)
+    text = honest.read_text(encoding="utf-8")
+    assert "Sensitivity, without one-sided users" in text and "the verdict changes" not in text
+    attacked = write_app_report(add_sybils(null_log(), 15).tables(), tmp_path / "s", "study", TEAMS, n_boot=N_BOOT)
+    text = attacked.read_text(encoding="utf-8")
+    assert "one-sided users (3+ decisive lists, all won by one team): 15" in text
+    assert "WARNING: the verdict changes without one-sided users" in text
+
+
+def test_fragility_counts_the_fake_users_that_change_the_verdict():
+    null = decisive_lists(null_log().tables(), "study")
+    k = fragility(null, TEAMS, n_boot=N_BOOT)
+    assert 1 <= k <= 15  # 15 flipped it above
+    strong = decisive_lists(study_log(30, 10, 0.8).tables(), "study")
+    assert fragility(strong, TEAMS, n_boot=N_BOOT) > k  # a clear result takes more fakes to overturn
+
 
 def test_few_clusters_warning_under_10_users(tmp_path):
     report = write_app_report(study_log(5, 10, 0.8).tables(), tmp_path, "study", TEAMS, n_boot=200)

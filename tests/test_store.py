@@ -183,9 +183,12 @@ def test_cli_purge_real_participants_needs_yes(tmp_path):
 def test_cli_fetch_artifacts(tmp_path, monkeypatch):
     seen = {}
     monkeypatch.setattr("musicrec.app.fetch_artifacts.fetch_artifacts",
-                        lambda url, dest: seen.update(url=url, dest=str(dest)) or {"files": {"a": "x"}})
-    cli.main(["fetch-artifacts", "https://x/a.zip", str(tmp_path / "art")])
-    assert seen == {"url": "https://x/a.zip", "dest": str(tmp_path / "art")}
+                        lambda url, dest, sha256: seen.update(url=url, dest=str(dest), sha256=sha256)
+                        or {"files": {"a": "x"}})
+    cli.main(["fetch-artifacts", "https://x/a.zip", str(tmp_path / "art"), "--sha256", "ab" * 32])
+    assert seen == {"url": "https://x/a.zip", "dest": str(tmp_path / "art"), "sha256": "ab" * 32}
+    with pytest.raises(SystemExit):  # no pin, no build
+        cli.main(["fetch-artifacts", "https://x/a.zip", str(tmp_path / "art")])
 
 
 def test_purge_inactive_also_removes_orphan_rows(store):

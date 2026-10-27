@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     region: frankfurt
-    buildCommand: pip install uv && uv sync --frozen --no-dev && uv run --no-sync musicrec fetch-artifacts "$ARTIFACTS_URL" artifacts
+    buildCommand: pip install uv && uv sync --frozen --no-dev && uv run --no-sync musicrec fetch-artifacts "$ARTIFACTS_URL" artifacts --sha256 "$ARTIFACTS_SHA256"
     # --no-access-log: uvicorn's access log prints client IPs; the privacy notice says none are logged
     startCommand: uv run --no-sync uvicorn musicrec.app.server:app_from_env --factory --host 0.0.0.0 --port $PORT --no-access-log --workers 1
     healthCheckPath: /api/status
@@ -13,8 +13,10 @@ services:
         value: "3.12.8"
       - key: DATABASE_URL        # Neon pooled URL — set in the Render dashboard, never committed
         sync: false
-      - key: ARTIFACTS_URL       # public, sha256-verified at build (see the repo's README)
-        value: https://github.com/tajonathanh/tessiture-models/raw/main/models-v1.zip
+      - key: ARTIFACTS_URL       # public; pinned to a commit, not a branch, so a later push can't swap it
+        value: https://github.com/tajonathanh/tessiture-models/raw/0a36f6bda7257dcdf380f0b995adf6e3ba6a28e6/models-v1.zip
+      - key: ARTIFACTS_SHA256    # the zip's own hash; the manifest inside it only catches corruption
+        value: 82a465027c75f035fac8083c56e4eb3bbdacc737658907fc66202de8d510ec63
       - key: ARTIFACTS_DIR
         value: artifacts
       - key: PHASE

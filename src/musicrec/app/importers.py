@@ -113,8 +113,10 @@ def fetch_deezer(playlist_id: int, http=requests) -> list[tuple[str, str]]:
     unreadable = "Can't read this playlist — is it public?"
     out: list[tuple[str, str]] = []
     while url and len(out) < MAX_LINES:
-        resp = http.get(url, timeout=10)
+        resp = http.get(url, timeout=10, allow_redirects=False)  # a redirect could point anywhere
         resp.raise_for_status()
+        if resp.status_code != 200:
+            raise ImportFormatError(unreadable, "deezer", [])
         body = resp.json()
         if "error" in body:
             raise ImportFormatError(unreadable, "deezer", [])
