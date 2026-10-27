@@ -589,7 +589,9 @@
     const saveBtn = el("button", "icon-btn save-btn");
     saveBtn.type = "button";
     saveBtn.setAttribute("aria-label", "Save");
-    saveBtn.setAttribute("aria-pressed", String(savedList().some((s) => s.k === card.dataset.key)));
+    // every card starts unsaved, even a pick saved from an earlier list: otherwise it couldn't earn its team a
+    // save in this list. Saving it again only de-duplicates it in the Saved list.
+    saveBtn.setAttribute("aria-pressed", "false");
     saveBtn.append(icon("heart"));
 
     const skipBtn = el("button", "icon-btn skip-btn");

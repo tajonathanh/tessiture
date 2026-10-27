@@ -106,3 +106,20 @@ console.log(JSON.stringify(out));"""
     assert res.returncode == 0, res.stderr
     got = json.loads(res.stdout)
     assert got == {k: v[2] for k, v in cases.items()}
+
+
+def _function_body(js: str, name: str) -> str:
+    start = js.index(f"function {name}(")
+    depth, i = 0, js.index("{", start)
+    for j in range(i, len(js)):
+        depth += {"{": 1, "}": -1}.get(js[j], 0)
+        if depth == 0:
+            return js[i:j + 1]
+    raise AssertionError(f"unbalanced {name}")
+
+
+def test_every_card_starts_unsaved():
+    # a pick saved in an earlier list must not show as saved (and so can't earn its team a save) in a later one
+    body = _function_body(_read("app.js"), "buildCard")
+    assert 'saveBtn.setAttribute("aria-pressed", "false")' in body
+    assert "savedList(" not in body and "K_SAVED" not in body
