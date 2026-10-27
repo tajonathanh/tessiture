@@ -18,7 +18,8 @@ A playlist-continuation recommender trained on ListenBrainz data and tested on m
 
 ## v2: public app (branch `v2`, built 2026-10-27)
 Mobile web app: import a playlist from any service (file/text, Deezer link, iTunes search) → 20 picks (co-occurrence vs ALS interleaved + 2 random) → preview, save, open in Apple Music. A consented, pre-registered study decides which model wins (`docs/preregistration.md`: 60 users × 5 lists, stop at 180 decisive lists from ≥ 60 users or day 21).
-- [ ] Task 10: deploy to Render + Neon (needs: Render and Neon accounts, a contact email, the operator name to show, Apple's official "Listen on Apple Music" badge)
+- [x] Task 10: deployed to Render + Neon. Live at https://tessiture-khns.onrender.com in **preview mode** (no contact email yet, so nothing is logged)
+- [ ] Open the study: set `CONTACT_EMAIL` in Render's Environment tab
 - [ ] Phase 0: think-aloud with 3–5 friends (`?ref=thinkaloud`, `docs/think-aloud-script.md`), then `musicrec purge-cohort --cohort thinkaloud`
 - [ ] Phase 1: A/A for 3 days and ≥ 300 impressions → `musicrec app-report --phase aa`; then fill the prereg start/stop timestamps and switch to `PHASE=study`
 - [ ] Task 11: ResQue survey, blocked on the paper PDF (comp.hkbu.edu.hk/~lichen/download/p157-pu.pdf → save into `docs/`)
