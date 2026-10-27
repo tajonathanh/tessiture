@@ -569,6 +569,19 @@
     updateSavedCount();
   }
 
+  // Apple's official "Listen on Apple Music" artwork, unmodified (Apple: never draw your own badge)
+  function appleBadge(href) {
+    const a = el("a", "apple-badge");
+    if (href) a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener";
+    const img = document.createElement("img");
+    img.src = "/static/apple-music-badge.svg";
+    img.alt = "Listen on Apple Music";
+    a.append(img);
+    return a;
+  }
+
   function buildCard(slot) {
     const card = el("li", "card");
     card.dataset.position = String(slot.position);
@@ -624,11 +637,8 @@
       if (on) logEvent("skip", slot.position);
     });
 
-    const apple = el("a", "apple-badge");
-    apple.target = "_blank";
-    apple.rel = "noopener";
+    const apple = appleBadge("");
     apple.hidden = true;
-    apple.append(icon("note"), el("span", null, "Listen on Apple Music"));
     apple.addEventListener("click", () => logEvent("open_apple", slot.position));
 
     const noPreview = el("span", "no-preview", "No preview found");
@@ -679,12 +689,7 @@
       txt.append(el("div", "t", s.title), el("div", "a", s.artist));
       li.append(txt);
       if (typeof s.url === "string" && s.url.startsWith("https://")) {
-        const a = el("a", "apple-badge");
-        a.href = s.url;
-        a.target = "_blank";
-        a.rel = "noopener";
-        a.append(icon("note"), el("span", null, "Listen on Apple Music"));
-        li.append(a);
+        li.append(appleBadge(s.url));
       }
       ul.append(li);
     }
