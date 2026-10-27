@@ -212,13 +212,25 @@ class Store:
             return len(ids)
 
     def purge_inactive(self, before: datetime) -> int:
+        """Deletes users inactive since before `before` with all their rows, then every orphan row (a list,
+        slot, event or survey answer whose user or list no longer exists). Returns the number of users deleted."""
         if before.tzinfo is not None:
             before = before.astimezone(timezone.utc).replace(tzinfo=None)
         with self.engine.begin() as c:
             ids = [r[0] for r in c.execute(sa.select(users.c.user_id).where(users.c.last_active_at < before))]
             if ids:
                 self._delete_users(c, ids)
+            self._delete_orphans(c)
             return len(ids)
+
+    @staticmethod
+    def _delete_orphans(c) -> None:
+        uids = sa.select(users.c.user_id)
+        c.execute(lists.delete().where(lists.c.user_id.not_in(uids)))
+        lids = sa.select(lists.c.list_id)
+        c.execute(slots.delete().where(slots.c.list_id.not_in(lids)))
+        c.execute(events.delete().where(sa.or_(events.c.user_id.not_in(uids), events.c.list_id.not_in(lids))))
+        c.execute(survey.delete().where(survey.c.user_id.not_in(uids)))
 
     def db_size_bytes(self) -> int | None:
         if self.engine.dialect.name != "postgresql":

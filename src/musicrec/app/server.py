@@ -15,6 +15,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -46,6 +47,7 @@ JSON_CAP = 256_000
 SURVEY_CAP = 16_000
 MAX_FIELD = 300  # chars kept of an artist or title
 MAX_EVENTS = 200
+RETENTION_DAYS = 365  # privacy notice: data of users inactive for 12 months is deleted automatically
 WITHDRAWN = "withdrawn"  # consent_version of a user who chose "Use without logging"; never a real version
 TOO_MANY = "Too many requests. Please wait a minute and try again."
 # The page talks to iTunes directly (search API, artwork on mzstatic, previews on apple.com hosts); nothing inline.
@@ -66,6 +68,7 @@ class Settings:
     contact_email: str = ""
     operator_name: str = ""
     secure_cookie: bool = True  # True = production (https)
+    purge_on_start: bool = False  # from_env turns it on: delete users inactive for 12 months at every start
 
     def __post_init__(self):
         self.teams = tuple(self.teams)
@@ -92,6 +95,7 @@ class Settings:
             consent_version=e.get("CONSENT_VERSION", "1"),
             contact_email=e.get("CONTACT_EMAIL", ""),
             operator_name=e.get("OPERATOR_NAME", ""),
+            purge_on_start=e.get("PURGE_ON_START", "true").strip().lower() not in ("0", "false", "no", "off"),
         ) | {k: v for k, v in overrides.items() if v is not None}
         for name in ("database_url", "artifacts_dir"):
             if not str(kw[name]).strip():
@@ -187,6 +191,8 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
     models = models if models is not None else Models.load(Path(settings.artifacts_dir))
     store = store if store is not None else Store(settings.database_url)
     store.init_schema()
+    if settings.purge_on_start:  # free hosts restart often, so this runs the 12-month retention rule regularly
+        store.purge_inactive(datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS))
     rng_factory = rng_factory or (lambda: random.Random(secrets.randbits(64)))
     matcher = Matcher(models.tracks)
     limiter = RateLimiter(LIMITS)

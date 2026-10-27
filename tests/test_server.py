@@ -737,3 +737,30 @@ def test_page_sends_log_flag_and_awaits_decline():
     assert 'log: consent() === "agreed"' in js
     assert 'fetch("/api/decline"' not in js  # always through the wake/retry helper
     assert js.count('fetchWake("/api/decline"') == 2
+
+
+def _old_user(store):
+    store.init_schema()
+    uid = store.create_user("public", "1")
+    with store.engine.begin() as c:
+        c.execute(users.update().values(last_active_at=datetime(2020, 1, 1)))
+    return uid
+
+
+def test_startup_purges_inactive_users_when_enabled(store):
+    _old_user(store)
+    make_client(store)  # purge_on_start defaults to False in Settings (tests)
+    assert len(rows(store, "users")) == 1
+    make_client(store, purge_on_start=True)
+    assert rows(store, "users") == []
+
+
+def test_purge_on_start_from_env(prod_env, monkeypatch):
+    assert Settings.from_env().purge_on_start is True
+    monkeypatch.setenv("PURGE_ON_START", "false")
+    assert Settings.from_env().purge_on_start is False
+    monkeypatch.setenv("PURGE_ON_START", "true")
+    old_store = Store(prod_env["DATABASE_URL"])
+    _old_user(old_store)
+    server.app_from_env()
+    assert rows(old_store, "users") == []

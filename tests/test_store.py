@@ -166,3 +166,19 @@ def test_cli_purge_cohort(tmp_path, capsys):
     cli.main(["purge-cohort", "--db", url, "--cohort", "thinkaloud"])
     assert "purged 1" in capsys.readouterr().out
     assert s.export_tables()["users"]["user_id"].to_list() == [keep]
+
+
+def test_purge_inactive_also_removes_orphan_rows(store):
+    keep, klid = mk_list(store)
+    store.save_events(keep, [ev("e1", klid)])
+    gone, glid = mk_list(store)
+    store.save_events(gone, [ev("e2", glid)])
+    store.save_survey(gone, {"q": 1})
+    with store.engine.begin() as c:  # a user row lost without its other rows (e.g. a partial manual delete)
+        c.execute(sa.delete(sa.table("users", sa.column("user_id"))).where(sa.column("user_id") == gone))
+        c.execute(sa.text("INSERT INTO slots (list_id, position, track_key, source) VALUES ('nolist', 0, 'k', 's')"))
+    assert store.purge_inactive(datetime.now(timezone.utc) - timedelta(days=365)) == 0
+    t = store.export_tables()
+    assert t["users"]["user_id"].to_list() == [keep]
+    assert t["lists"]["list_id"].to_list() == [klid] and set(t["slots"]["list_id"].to_list()) == {klid}
+    assert t["events"]["event_id"].to_list() == ["e1"] and t["survey"].height == 0
