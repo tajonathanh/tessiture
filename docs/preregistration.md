@@ -69,7 +69,7 @@ The target assumes Jonathan + friends + public users. **If expected recruitment 
 
 ## Stop rule
 
-One rule: **stop when the study phase has at least T = 180 decisive lists (counted exactly as `app-report` counts them, after all exclusions) from at least 10 users, or at the end of day 21 of the study phase, whichever comes first.** Interim `app-report` runs are for monitoring only.
+One rule: **stop when the study phase has at least 180 decisive lists (counted exactly as `app-report` counts them, after all exclusions) contributed by at least 60 users, or at the end of day 21 of the study phase, whichever comes first. If the study stops at day 21 without both conditions met, the result is reported as directional, for these participants.** Interim `app-report` runs are for monitoring only.
 
 - Phase 2 start date: **____-__-__ (fill in on launch day)**
 - Stop date (start + 21 days): **____-__-__ (fill in on launch day)**
