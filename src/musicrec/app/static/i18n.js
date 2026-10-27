@@ -5,6 +5,7 @@ window.I18N = {
   "en": {
     "ui": {
       "lang.switch": "Français",
+      "lang.short": "FR",
       "sf.label": "Apple Music",
       "sf.aria": "Apple Music country",
       "saved.btn": "Saved",
@@ -122,6 +123,7 @@ window.I18N = {
   "fr": {
     "ui": {
       "lang.switch": "English",
+      "lang.short": "EN",
       "sf.label": "Apple Music",
       "sf.aria": "Pays Apple Music",
       "saved.btn": "Favoris",
