@@ -69,8 +69,8 @@ faite par prudence et parce qu'il s'agit de recherche. **Au DPO de confirmer.**
 | # | Action | Pour qui | État |
 |---|---|---|---|
 | 1 | Vérification d'âge (15 ans) | opérateur | **écartée le 2026-10-27, risque accepté** : un consentement donné par un mineur de moins de 15 ans ne serait pas valable ; ses données seraient supprimées dès que l'opérateur en a connaissance |
-| 2 | Nommer Cloudflare dans la notice, comme réseau d'entrée de Render qui voit les adresses IP | opérateur | **à faire** avant l'ouverture |
-| 3 | Rôle Neon à droits minimaux (`neon-app-role.sql`) | opérateur | à faire |
+| 2 | Nommer Cloudflare dans la notice, comme réseau d'entrée de Render qui voit les adresses IP | opérateur | fait le 2026-10-27 |
+| 3 | Rôle Neon à droits minimaux (`neon-app-role.sql`) | opérateur | fait le 2026-10-27 (`tessiture_rw`) |
 | 4 | 2FA sur GitHub, Render, Neon | opérateur | à confirmer |
 | 5 | Relecture externe (facultative : projet personnel, pas un projet CPE) | opérateur | facultatif |
 | 6 | Procédure de violation de données | opérateur | fait : `breach-runbook.md` |
