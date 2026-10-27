@@ -178,8 +178,17 @@ def cmd_purge_inactive(args) -> None:
 def cmd_purge_cohort(args) -> None:
     from musicrec.app.store import Store
 
+    if args.cohort != "thinkaloud" and not args.yes:
+        sys.exit(f"--cohort {args.cohort} deletes real study participants; add --yes if you mean it")
     n = Store(args.db).purge_cohort(args.cohort)
     print(f"purged {n} users of cohort {args.cohort!r} and all their rows")
+
+
+def cmd_fetch_artifacts(args) -> None:
+    from musicrec.app import fetch_artifacts as fa
+
+    manifest = fa.fetch_artifacts(args.url, Path(args.dest))
+    print(f"fetched and verified {len(manifest['files'])} artefact files into {args.dest}")
 
 
 def _utc(text: str) -> datetime:
@@ -292,7 +301,13 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("purge-cohort", help="delete every user of a cohort (e.g. thinkaloud) and all their rows")
     s.add_argument("--db", required=True, help="database URL (sqlite:///... or postgresql://...)")
     s.add_argument("--cohort", required=True, choices=["thinkaloud", "invited", "public"])
+    s.add_argument("--yes", action="store_true", help="required for any cohort other than thinkaloud")
     s.set_defaults(func=cmd_purge_cohort)
+
+    s = sub.add_parser("fetch-artifacts", help="download the model artefacts zip and verify it (deploy builds)")
+    s.add_argument("url")
+    s.add_argument("dest")
+    s.set_defaults(func=cmd_fetch_artifacts)
 
     s = sub.add_parser("simulate-study", help="power of the pre-registered test for users x lists")
     s.add_argument("--users", default="5,10,20,40")
