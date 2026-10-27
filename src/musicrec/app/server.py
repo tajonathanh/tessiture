@@ -338,7 +338,9 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
                 pairs.append((a, t))
         sf = data.get("storefront")
         storefront = sf.lower() if isinstance(sf, str) and len(sf) == 2 and sf.isascii() and sf.isalpha() else None
-        uid = request.state.uid
+        # Stored only with a consented cookie AND log: true from the page (sent when the user agreed there). A
+        # leftover cookie after "Use without logging" whose /api/decline was lost therefore stores nothing.
+        uid = request.state.uid if data.get("log") is True else None
 
         def work():
             matched = list(dict.fromkeys(k for a, t in pairs if (k := matcher.match(a, t)) is not None))

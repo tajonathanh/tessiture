@@ -71,7 +71,8 @@ def rows(store, table):
 
 
 def recommend(client, songs=SONGS, **extra):
-    return client.post("/api/recommend", json={"songs": songs, "storefront": "fr"} | extra)
+    """The page sends log: true only when the user agreed (localStorage), so that is the default here."""
+    return client.post("/api/recommend", json={"songs": songs, "storefront": "fr", "log": True} | extra)
 
 
 def consent(client, **body):
@@ -687,3 +688,27 @@ def test_post_phase_accepted(store):
     consent(c)
     recommend(c)
     assert [r["phase"] for r in rows(store, "lists")] == ["post"]
+
+
+# --- "Use without logging" must hold even if /api/decline never reached the server -------------
+
+@pytest.mark.parametrize("log", [False, None, "true", 1])
+def test_consented_cookie_but_log_not_true_stores_nothing(client, store, log):
+    consent(client)  # leftover consented cookie; the decline call was lost
+    extra = {} if log is None else {"log": log}
+    r = client.post("/api/recommend", json={"songs": SONGS, "storefront": "fr"} | extra)
+    assert r.status_code == 200 and r.json()["list_id"] is None and len(r.json()["slots"]) == 20
+    assert rows(store, "lists") == [] and rows(store, "slots") == []
+
+
+def test_consented_cookie_and_log_true_stores_list(client, store):
+    consent(client)
+    r = recommend(client, log=True)
+    assert r.json()["list_id"] is not None and len(rows(store, "lists")) == 1
+
+
+def test_page_sends_log_flag_and_awaits_decline():
+    js = (server.STATIC / "app.js").read_text(encoding="utf-8")
+    assert 'log: consent() === "agreed"' in js
+    assert 'fetch("/api/decline"' not in js  # always through the wake/retry helper
+    assert js.count('fetchWake("/api/decline"') == 2

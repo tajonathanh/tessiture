@@ -173,12 +173,13 @@
       btn.disabled = false;
     }
   });
-  $("consent-decline").addEventListener("click", () => {
-    // also drop a consent cookie that may have outlived localStorage (e.g. iOS purges storage after 7 days)
-    fetch("/api/decline", jsonPost({})).catch(() => {});
+  // Withdraw a consent cookie that may have outlived localStorage (e.g. iOS purges storage after 7 days). Lists
+  // are safe even if this never arrives: /api/recommend only stores with log: true, sent only after "agreed".
+  $("consent-decline").addEventListener("click", async () => {
     store.set(K_CONSENT, "declined:" + (serverVersion || ""));
     store.del(K_QUEUE);
     show("import");
+    await fetchWake("/api/decline", jsonPost({}), "boot-status", false).catch(() => {});
   });
 
   // ---------- import ----------
@@ -380,7 +381,8 @@
     hideError("check-error");
     setStatus("check-status", "Finding your picks…");
     try {
-      const body = { songs: songs.map((s) => ({ artist: s.artist, title: s.title })), storefront: storefront() };
+      const body = { songs: songs.map((s) => ({ artist: s.artist, title: s.title })), storefront: storefront(),
+                     log: consent() === "agreed" };
       const r = await fetchWake("/api/recommend", jsonPost(body), "check-status", true);
       const data = await readJson(r);
       if (r.ok && data && Array.isArray(data.slots)) {
@@ -748,7 +750,9 @@
       store.del(K_CONSENT);
       c = null;
     }
-    if (c === "declined" && st && st.consented === true) fetch("/api/decline", jsonPost({})).catch(() => {});
+    if (c === "declined" && st && st.consented === true) {
+      fetchWake("/api/decline", jsonPost({}), "boot-status", false).catch(() => {});  // not awaited: don't block boot
+    }
     $("boot-status").hidden = true;
     show(c ? "import" : "consent");
     flush();
