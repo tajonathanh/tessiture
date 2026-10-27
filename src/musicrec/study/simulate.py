@@ -16,16 +16,19 @@ N_BOOT = 1000
 
 
 def simulate_tables(n_users: int, lists_per_user: int, win_rate: float, user_sd: float = 0.1,
-                    decisive_share: float = 0.6, seed: int = 0) -> dict[str, pl.DataFrame]:
+                    decisive_share: float = 0.6, seed: int = 0,
+                    uneven: bool = False) -> dict[str, pl.DataFrame]:
     rng = np.random.default_rng(seed)
     p_user = np.clip(rng.normal(win_rate, user_sd, n_users), 0, 1)
+    # uneven: 1 + Poisson(lists_per_user - 1) lists per user, so the mean stays lists_per_user
+    n_lists = (1 + rng.poisson(max(lists_per_user - 1, 0), n_users)) if uneven else np.full(n_users, lists_per_user)
     users, lists, slots, events = [], [], [], []
     eid = 0
     for u in range(n_users):
         uid = f"u{u:04d}"
         users.append({"user_id": uid, "created_at": T0, "consent_at": T0, "consent_version": "v1",
                       "cohort": "public", "last_active_at": T0})
-        for k in range(lists_per_user):
+        for k in range(int(n_lists[u])):
             lid = f"{uid}-L{k:03d}"
             at = T0 + timedelta(hours=k)  # at most 24 lists a day -> never a bot
             lists.append({"list_id": lid, "user_id": uid, "created_at": at, "phase": "study", "path": "model",
@@ -63,11 +66,13 @@ def _event(eid, lid, uid, pos, typ, ts):
             "client_ts": ts.isoformat() + "Z", "server_ts": ts}
 
 
-def power(n_users: int, lists_per_user: int, win_rate: float, sims: int = 200, seed: int = 0) -> float:
+def power(n_users: int, lists_per_user: int, win_rate: float, sims: int = 200, seed: int = 0,
+          user_sd: float = 0.1, uneven: bool = False) -> float:
     wins = 0
     for i in range(sims):
         s = int(np.random.SeedSequence([seed, i]).generate_state(1)[0])
-        d = decisive_lists(simulate_tables(n_users, lists_per_user, win_rate, seed=s), "study", bots=set())
+        d = decisive_lists(simulate_tables(n_users, lists_per_user, win_rate, user_sd=user_sd, seed=s,
+                                                 uneven=uneven), "study", bots=set())
         _, lo, hi = cluster_bootstrap(d, N_BOOT, s)
         wins += verdict(lo, hi, d.height, TEAMS) == "als wins"
     return wins / sims

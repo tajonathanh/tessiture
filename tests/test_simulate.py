@@ -35,3 +35,36 @@ def test_null_effect_power_is_low():
 
 def test_power_grows_with_n():
     assert power(40, 20, 0.65, sims=30, seed=4) > power(5, 5, 0.65, sims=30, seed=4)
+
+
+def test_uneven_lists_per_user_keep_the_mean():
+    t = simulate_tables(200, 10, 0.65, uneven=True, seed=5)
+    per_user = t["lists"].group_by("user_id").len()["len"]
+    assert per_user.min() >= 1 and per_user.n_unique() > 3
+    assert abs(per_user.mean() - 10) < 1
+
+
+def test_even_by_default():
+    t = simulate_tables(10, 4, 0.65)
+    assert set(t["lists"].group_by("user_id").len()["len"]) == {4}
+
+
+def test_simulated_tables_roundtrip_through_a_real_store(tmp_path):
+    import sqlalchemy as sa
+
+    from musicrec.app.store import TABLES, Store
+    from musicrec.study.report import write_app_report
+
+    tables = simulate_tables(8, 4, 0.65, uneven=True, seed=9)
+    store = Store(f"sqlite:///{(tmp_path / 'sim.db').as_posix()}")
+    store.init_schema()
+    with store.engine.begin() as c:
+        for t in TABLES:
+            rows = tables[t.name].to_dicts()
+            if rows:
+                c.execute(sa.insert(t), rows)
+    exported = store.export_tables()
+    for name, df in tables.items():
+        assert df.height == exported[name].height, name
+    text = write_app_report(exported, tmp_path / "out", "study", "cooc,als", n_boot=200).read_text(encoding="utf-8")
+    assert "**Verdict:" in text and "Decisive lists:" in text

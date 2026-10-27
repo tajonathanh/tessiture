@@ -191,10 +191,11 @@ def cmd_simulate_study(args) -> None:
 
     users = [int(x) for x in args.users.split(",")]
     lists = [int(x) for x in args.lists.split(",")]
-    print(f"power to detect an ALS win rate of {args.win_rate} ({args.sims} sims per cell)")
+    print(f"power to detect an ALS win rate of {args.win_rate} ({args.sims} sims per cell, user sd {args.user_sd}, "
+          f"{'uneven' if args.uneven else 'equal'} lists per user)")
     print("users/lists | " + " | ".join(f"{k:>5}" for k in lists))
     for u in users:
-        cells = [power(u, k, args.win_rate, args.sims, args.seed) for k in lists]
+        cells = [power(u, k, args.win_rate, args.sims, args.seed, args.user_sd, args.uneven) for k in lists]
         print(f"{u:>13} | " + " | ".join(f"{c:5.2f}" for c in cells), flush=True)
 
 
@@ -276,6 +277,8 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--win-rate", type=float, default=0.65)
     s.add_argument("--sims", type=int, default=200)
     s.add_argument("--seed", type=int, default=0)
+    s.add_argument("--user-sd", type=float, default=0.1, help="sd of the users' personal win probability")
+    s.add_argument("--uneven", action="store_true", help="lists per user = 1 + Poisson(lists - 1)")
     s.set_defaults(func=cmd_simulate_study)
 
     s = sub.add_parser("serve", help="run the web app")

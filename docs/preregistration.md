@@ -6,7 +6,7 @@ tags: [project, music, recommender-systems, study, preregistration]
 
 # Pre-registration: does ALS beat co-occurrence?
 
-Written before any phase-2 (study) data exists. It follows spec section 8. The git commit timestamp of this file is the evidence that the rule came before the data. It is committed again, unchanged in substance, on the day phase 2 starts, with the blanks below filled in.
+Written before any phase-2 (study) data exists. It follows spec section 8. The git commit timestamp of this file is the evidence that the rule came before the data. It is committed again, unchanged except the two blank dates (study start and stop), on the day phase 2 starts.
 
 ## Hypothesis
 
@@ -32,24 +32,44 @@ The report states the number of users and warns when it is under 10 ("few cluste
 
 ## Target N and power
 
-Decided by `musicrec simulate-study` (200 simulations per cell, `n_boot` = 1000 inside simulations, seed 0, full grid in about 4 minutes). Simulated users have a personal win probability drawn from Normal(0.65, 0.1) clipped to [0, 1]; 60% of lists are decisive; the real `report.py` code decides each simulation. Power to detect a true ALS win rate of 0.65:
+Decided by `musicrec simulate-study` (200 simulations per cell, `n_boot` = 1000 inside simulations, seed 0). The real `report.py` code (`decisive_lists`, `cluster_bootstrap`, `verdict`) decides each simulation. Power is the share of simulations with verdict "als wins" at a true mean ALS win rate of 0.65.
+
+Assumptions, all of them guesses made before any data:
+- each user has a personal win probability drawn from Normal(0.65, user sd), clipped to [0, 1];
+- 60% of lists are decisive (equal saves otherwise, 0 or 1 each); a decisive list has 2-vs-1 or 1-vs-0 saves;
+- reference scenario: user sd 0.1 and every user makes exactly the same number of lists;
+- **conservative scenario: user sd 0.2 and uneven lists per user**, drawn as 1 + Poisson(lists - 1) so the mean is the column value but some users make 1 list and a few make many;
+- 20 slots per list, 18 interleaved plus 2 random; users never trip the bot rules.
+
+**Conservative scenario (user sd 0.2, uneven), used for the target:**
+
+| users \ lists per user (mean) | 5 | 10 | 20 |
+|---|---|---|---|
+| 5 | 0.24 | 0.38 | 0.43 |
+| 10 | 0.34 | 0.47 | 0.52 |
+| 20 | 0.60 | 0.71 | **0.81** |
+| 40 | 0.79 | 0.91 | 0.98 |
+| 60 | **0.92** | 0.98 | 0.99 |
+| 80 | 0.98 | 1.00 | 1.00 |
+
+**Reference scenario (user sd 0.1, equal lists):**
 
 | users \ lists per user | 5 | 10 | 20 |
 |---|---|---|---|
 | 5 | 0.35 | 0.47 | 0.62 |
 | 10 | 0.41 | 0.62 | 0.78 |
-| 20 | 0.64 | **0.88** | 0.96 |
+| 20 | 0.64 | 0.88 | 0.96 |
 | 40 | 0.91 | 0.99 | 1.00 |
 
-**Target N: 20 users x 10 lists each = 200 lists, about 120 decisive lists, power 0.88 at a true win rate of 0.65.** It is the smallest cell with power of at least 0.8 (40 x 5 has the same 200 lists but needs twice the users).
+**Target N (conservative scenario, smallest total lists with power of at least 0.8): 60 users x 5 lists = 300 lists, power 0.92. Expected decisive lists T = 300 x 0.6 = 180.** The fewer-user alternative is 20 users x 20 lists = 400 lists (T = 240), power 0.81. The extended grid (40 and 60 users, 60 and 80 users) was needed because the conservative scenario does not reach 0.8 below 20 x 20.
 
-For reference, spec 8.2 gives rough decisive-list counts for 80% power under a simple binomial model with no user clustering: about 85 at 65%, about 190 at 60%, about 780 at 55%. The clustered simulation needs more (about 120 at 65%). A true ALS win rate of 60% or lower will most likely end inconclusive at the target N, and the prediction above is that ALS is at or below 50%.
+For reference, spec 8.2 gives rough decisive-list counts for 80% power under a binomial model without user clustering: about 85 at 65%, about 190 at 60%, about 780 at 55%. The clustered, conservative simulation needs about 180 at 65%. A true ALS win rate of 60% or lower will most likely end inconclusive at T, and the prediction above is that ALS is at or below 50%.
 
-Assumptions: the target assumes Jonathan + friends + public users. **If expected recruitment can't reach target N, the claim is directional, for these participants.**
+The target assumes Jonathan + friends + public users. **If expected recruitment can't reach target N, the claim is directional, for these participants.**
 
 ## Stop rule
 
-The study phase stops when the target N is reached (20 users with 10 lists each, or at least 120 decisive lists across at least 20 users) **or on day 21 of the study phase, whichever comes first**. No peeking-based stopping: interim `app-report` runs are for monitoring only.
+One rule: **stop when the study phase has at least T = 180 decisive lists (counted exactly as `app-report` counts them, after all exclusions) from at least 10 users, or at the end of day 21 of the study phase, whichever comes first.** Interim `app-report` runs are for monitoring only.
 
 - Phase 2 start date: **____-__-__ (fill in on launch day)**
 - Stop date (start + 21 days): **____-__-__ (fill in on launch day)**
@@ -58,7 +78,7 @@ The study phase stops when the target N is reached (20 users with 10 lists each,
 
 1. Fallback lists (`artist_fallback`, `popular`): not model-path, left out of the primary metric.
 2. Think-aloud users (joined with `?ref=thinkaloud`); their data is deleted.
-3. Jonathan's test lists made before launch.
+3. Jonathan's pre-launch test lists: every list created before the study-phase start timestamp above (mechanical rule; phase `study` lists only count from that moment).
 4. Bots: more than 50 lists in one UTC day (server time), or a list with saves on more than 15 of its 20 cards, each within 10 s of that card's impression by the device clock.
 
 Users who withdraw consent later keep their pre-withdrawal lists in the analysis (report line states how many).
