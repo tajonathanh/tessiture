@@ -1,4 +1,4 @@
-/* Music picks: mobile-first, light and high contrast; dark mode follows the system.
+/* which one?: mobile-first, light and high contrast; dark mode follows the system.
    Tokens chosen with ui-ux-pro-max: its "music streaming" system is an indigo + "play green" palette
    (dark/OLED); the light theme below darkens the same hues so every text pair is >= 4.5:1 on white. */
 :root {
@@ -132,7 +132,9 @@ p { margin: 0 0 var(--space-3); }
   font: inherit; font-weight: var(--weight-bold); font-size: var(--text-lg);
   color: var(--color-fg); background: none; border: 0; padding: 0 var(--space-1);
   min-height: var(--touch); cursor: pointer; display: inline-flex; align-items: center; text-decoration: none;
+  gap: var(--space-2);
 }
+.brand-logo { width: 32px; height: 32px; border-radius: 8px; flex: none; }
 
 main {
   flex: 1;

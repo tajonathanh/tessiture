@@ -1,4 +1,4 @@
-// Music picks: one page, vanilla JS. Talks to our API and to the iTunes Search API directly.
+// which one?: one page, vanilla JS. Talks to our API and to the iTunes Search API directly.
 // Privacy: events are only queued and sent after "Agree and continue"; iTunes metadata (with preview URLs)
 // stays in memory only; text from the server or iTunes is only ever set with textContent.
 "use strict";

@@ -36,6 +36,17 @@ def test_privacy_page_content():
     assert p.count("Cloudflare") >= 2  # English and French
 
 
+def test_brand_name_and_logo():
+    import xml.etree.ElementTree as ET
+
+    ET.fromstring(_read("logo.svg"))  # well-formed, served from 'self' so the CSP allows it
+    for name in ("index.html", "privacy.html"):
+        page = _read(name)
+        assert "which one?" in page and "Music picks" not in page, name
+        assert '<link rel="icon" href="/static/logo.svg"' in page, name
+        assert 'src="/static/logo.svg"' in page, name
+
+
 def test_no_inline_scripts_or_styles():
     for name in ("index.html", "privacy.html"):
         page = _read(name)
