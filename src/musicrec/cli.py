@@ -1,4 +1,5 @@
-"""musicrec download | prepare | evaluate | human-sheet | human-analyse | export-models | purge-inactive | serve"""
+"""musicrec download | prepare | evaluate | human-sheet | human-analyse | export-models | purge-inactive | serve
+| app-report"""
 
 import argparse
 import json
@@ -174,6 +175,17 @@ def cmd_purge_inactive(args) -> None:
     print(f"purged {n} users inactive since before {before:%Y-%m-%d}")
 
 
+def cmd_app_report(args) -> None:
+    from musicrec.app.store import Store
+    from musicrec.study.report import write_app_report
+
+    store = Store(args.db)
+    out = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M%S")
+    report = write_app_report(store.export_tables(), out, args.phase, args.teams,
+                              db_size_bytes=store.db_size_bytes(), n_boot=args.n_boot)
+    print(report.read_text(encoding="utf-8"))
+
+
 def cmd_serve(args) -> None:
     import uvicorn
 
@@ -237,6 +249,14 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--db", required=True, help="database URL (sqlite:///... or postgresql://...)")
     s.add_argument("--months", type=int, default=12)
     s.set_defaults(func=cmd_purge_inactive)
+
+    s = sub.add_parser("app-report", help="study verdict, A/A gate and CSV export from the app log")
+    s.add_argument("--db", required=True, help="database URL (sqlite:///... or postgresql://...)")
+    s.add_argument("--phase", choices=["aa", "study"], required=True)
+    s.add_argument("--teams", default="cooc,als", help="team A (incumbent),team B (challenger)")
+    s.add_argument("--out", default=str(RESULTS_DIR / "app"))
+    s.add_argument("--n-boot", type=int, default=10_000, help="bootstrap resamples")
+    s.set_defaults(func=cmd_app_report)
 
     s = sub.add_parser("serve", help="run the web app")
     s.add_argument("--artifacts", help="model artefacts directory (default: $ARTIFACTS_DIR)")

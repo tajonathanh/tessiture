@@ -1,0 +1,363 @@
+import json
+import random
+from datetime import datetime, timedelta
+
+import polars as pl
+
+from musicrec.study.report import (
+    aa_gate,
+    bot_users,
+    cluster_bootstrap,
+    decisive_lists,
+    final_saves,
+    verdict,
+    write_app_report,
+)
+
+T0 = datetime(2026, 11, 2, 9, 0)
+TEAMS = ("cooc", "als")
+# 20 slots: random at 5 and 14, the others alternate A/B -> 9 A, 9 B
+LAYOUT = "ABABARBABABABARBABAB"
+N_BOOT = 2000
+
+
+class Log:
+    """Builds the exact Store.export_tables() schema by hand."""
+
+    def __init__(self):
+        self.users, self.lists, self.slots, self.events, self.survey = [], [], [], [], []
+        self._n = 0
+
+    def _id(self, prefix):
+        self._n += 1
+        return f"{prefix}{self._n:06d}"
+
+    def user(self, uid, cohort="public", consent="v1"):
+        self.users.append({"user_id": uid, "created_at": T0, "consent_at": T0, "consent_version": consent,
+                           "cohort": cohort, "last_active_at": T0})
+        return uid
+
+    def event(self, lid, uid, pos, typ, ts, value=None, client_ts=None, event_id=None):
+        self.events.append({"event_id": event_id or self._id("e"), "list_id": lid, "position": pos,
+                            "user_id": uid, "type": typ, "value": value,
+                            "client_ts": client_ts or ts.isoformat() + "Z", "server_ts": ts})
+
+    def add_list(self, uid, saves_a=0, saves_b=0, *, phase="study", path="model", at=None, layout=LAYOUT,
+                 save_delay=30, teams=TEAMS, seeds=(3, 2), impress=True, progress=None):
+        lid = self._id("L")
+        at = at or T0
+        self.lists.append({"list_id": lid, "user_id": uid, "created_at": at, "phase": phase, "path": path,
+                           "n_seeds_in": seeds[0], "n_seeds_matched": seeds[1], "seeds": "[]",
+                           "storefront": "fr"})
+        todo = {"A": saves_a, "B": saves_b}
+        for pos, c in enumerate(layout):
+            if c == "R":
+                source, team = "random", None
+            elif path != "model":
+                source, team = path, None
+            else:
+                source, team = teams[0 if c == "A" else 1], c
+            self.slots.append({"list_id": lid, "position": pos, "track_key": f"t{pos}", "source": source,
+                               "team": team, "team_first": None if team is None else pos % 4 == 0,
+                               "reason": None})
+            imp = at + timedelta(seconds=pos)
+            if impress:
+                self.event(lid, uid, pos, "impression", imp)
+            if c in todo and todo[c] > 0:
+                todo[c] -= 1
+                self.event(lid, uid, pos, "save", imp + timedelta(seconds=save_delay))
+                if progress is not None:
+                    self.event(lid, uid, pos, "play_progress", imp + timedelta(seconds=save_delay), progress)
+        assert not any(todo.values()), "more saves than slots"
+        return lid
+
+    def tables(self):
+        schema = {
+            "users": {"user_id": pl.String, "created_at": pl.Datetime, "consent_at": pl.Datetime,
+                      "consent_version": pl.String, "cohort": pl.String, "last_active_at": pl.Datetime},
+            "lists": {"list_id": pl.String, "user_id": pl.String, "created_at": pl.Datetime, "phase": pl.String,
+                      "path": pl.String, "n_seeds_in": pl.Int64, "n_seeds_matched": pl.Int64,
+                      "seeds": pl.String, "storefront": pl.String},
+            "slots": {"list_id": pl.String, "position": pl.Int64, "track_key": pl.String, "source": pl.String,
+                      "team": pl.String, "team_first": pl.Boolean, "reason": pl.String},
+            "events": {"event_id": pl.String, "list_id": pl.String, "position": pl.Int64, "user_id": pl.String,
+                       "type": pl.String, "value": pl.Float64, "client_ts": pl.String,
+                       "server_ts": pl.Datetime},
+            "survey": {"user_id": pl.String, "answers": pl.String, "created_at": pl.Datetime},
+        }
+        return {name: pl.DataFrame(getattr(self, name), schema=s) for name, s in schema.items()}
+
+
+def study_log(n_users, n_lists, p_b, seed=0, phase="study"):
+    """Each list is decisive; B wins with probability p_b."""
+    rng, log = random.Random(seed), Log()
+    for u in range(n_users):
+        uid = log.user(f"u{u}")
+        for k in range(n_lists):
+            b_wins = rng.random() < p_b
+            log.add_list(uid, *((1, 2) if b_wins else (2, 1)), phase=phase, at=T0 + timedelta(hours=k))
+    return log
+
+
+def save_events(*rows):
+    """rows: (type, server_ts offset s, event_id[, client_ts])"""
+    log = Log()
+    for r in rows:
+        typ, off, eid = r[:3]
+        ts = T0 + timedelta(seconds=off)
+        log.event("L1", "u1", 3, typ, ts, event_id=eid, client_ts=r[3] if len(r) > 3 else None)
+    return log.tables()["events"]
+
+
+# --- final saved state -------------------------------------------------------------------------
+
+def test_save_unsave_save_counts_once():
+    fs = final_saves(save_events(("save", 0, "e1"), ("unsave", 5, "e2"), ("save", 10, "e3"), ("save", 11, "e4")))
+    assert fs.select("list_id", "position").rows() == [("L1", 3)]
+
+
+def test_save_then_unsave_counts_zero():
+    assert final_saves(save_events(("save", 0, "e9"), ("unsave", 5, "e1"))).height == 0
+
+
+def test_same_batch_tie_ordered_by_client_ts():
+    # one batch -> same server_ts; event ids are random UUIDs, the client clock gives the real order
+    fs = final_saves(save_events(("save", 0, "zz", "2026-11-02T09:00:01.000Z"),
+                                 ("unsave", 0, "aa", "2026-11-02T09:00:02.000Z")))
+    assert fs.height == 0
+
+
+# --- primary metric ----------------------------------------------------------------------------
+
+def test_known_winner_detected():
+    tables = study_log(30, 10, 0.8).tables()
+    d = decisive_lists(tables, "study")
+    assert d.height == 300
+    assert set(d.columns) >= {"list_id", "user_id", "saves_a", "saves_b", "winner"}
+    est, lo, hi = cluster_bootstrap(d, n_boot=N_BOOT)
+    assert 0.7 < est < 0.9 and lo > 0.5
+    assert verdict(lo, hi, d.height, TEAMS) == "als wins"
+
+
+def test_null_effect_inconclusive():
+    log = Log()
+    for u in range(30):
+        uid = log.user(f"u{u}")
+        n_b = 6 if u % 2 else 4  # half the users lean B, half lean A; overall exactly 0.5
+        for k in range(10):
+            log.add_list(uid, *((1, 2) if k < n_b else (2, 1)), at=T0 + timedelta(hours=k))
+    d = decisive_lists(log.tables(), "study")
+    est, lo, hi = cluster_bootstrap(d, n_boot=N_BOOT)
+    assert est == 0.5 and lo < 0.5 < hi
+    assert verdict(lo, hi, d.height, TEAMS) == "inconclusive at N = 300"
+
+
+def test_verdict_cooc_wins():
+    assert verdict(0.2, 0.45, 120, TEAMS) == "cooc wins"
+    assert verdict(0.2, 0.45, 120, "cooc,als") == "cooc wins"
+
+
+def test_ties_are_not_decisive():
+    log = Log()
+    uid = log.user("u1")
+    log.add_list(uid, 2, 2)
+    log.add_list(uid, 0, 0)
+    log.add_list(uid, 0, 1)
+    d = decisive_lists(log.tables(), "study")
+    assert d.rows() and d["winner"].to_list() == ["B"]
+
+
+def test_random_slot_saves_do_not_count():
+    log = Log()
+    uid = log.user("u1")
+    lid = log.add_list(uid, 0, 0, layout="RRRRRRRRRRRRRRRRRRAB")
+    tables = log.tables()
+    extra = pl.DataFrame([{"event_id": "x1", "list_id": lid, "position": 0, "user_id": uid, "type": "save",
+                           "value": None, "client_ts": None, "server_ts": T0 + timedelta(minutes=5)}],
+                         schema=tables["events"].schema)
+    tables["events"] = pl.concat([tables["events"], extra])
+    assert decisive_lists(tables, "study").height == 0
+
+
+def test_cluster_ci_wider_than_naive_on_clustered_data():
+    log = Log()
+    for u in range(20):  # every user always prefers the same side
+        uid = log.user(f"u{u}")
+        for k in range(10):
+            log.add_list(uid, *((1, 2) if u % 2 else (2, 1)), at=T0 + timedelta(hours=k))
+    d = decisive_lists(log.tables(), "study")
+    _, lo, hi = cluster_bootstrap(d, n_boot=N_BOOT)
+    _, nlo, nhi = cluster_bootstrap(d.with_columns(pl.col("list_id").alias("user_id")), n_boot=N_BOOT)
+    assert (hi - lo) > 2 * (nhi - nlo)
+
+
+def test_cluster_bootstrap_is_deterministic():
+    d = decisive_lists(study_log(12, 5, 0.6).tables(), "study")
+    assert cluster_bootstrap(d, n_boot=500) == cluster_bootstrap(d, n_boot=500)
+
+
+def test_fallback_lists_excluded():
+    log = Log()
+    uid = log.user("u1")
+    keep = log.add_list(uid, 0, 1)
+    fb = log.add_list(uid, 3, 0, path="artist_fallback")
+    tables = log.tables()
+    # give the fallback list team labels so only the path rule can exclude it
+    tables["slots"] = tables["slots"].with_columns(
+        pl.when(pl.col("list_id") == fb).then(pl.lit("A")).otherwise(pl.col("team")).alias("team"))
+    d = decisive_lists(tables, "study")
+    assert d["list_id"].to_list() == [keep]
+
+
+def test_other_phase_excluded():
+    log = Log()
+    uid = log.user("u1")
+    log.add_list(uid, 0, 1, phase="aa")
+    assert decisive_lists(log.tables(), "study").height == 0
+    assert decisive_lists(log.tables(), "aa").height == 1
+
+
+# --- bots --------------------------------------------------------------------------------------
+
+def test_bot_flags():
+    log = Log()
+    spam, busy, fast, slowish = (log.user(u) for u in ("spam", "busy", "fast", "slowish"))
+    for k in range(51):
+        log.add_list(spam, at=T0 + timedelta(minutes=k))
+    for k in range(50):  # 50 in one day is allowed
+        log.add_list(busy, at=T0 + timedelta(minutes=k))
+    for k in range(30):  # 60 lists, but over two UTC days
+        log.add_list(busy, at=T0 + timedelta(days=1, minutes=k))
+    log.add_list(fast, 8, 8, save_delay=5)  # 16 cards saved within 10 s of their impression
+    log.add_list(slowish, 8, 7, save_delay=5)  # 15 is allowed
+    log.add_list(slowish, 8, 8, save_delay=11)  # too slow to count
+    tables = log.tables()
+    assert bot_users(tables) == {"spam", "fast"}
+    assert set(decisive_lists(tables, "study")["user_id"]) == {"slowish"}
+
+
+# --- A/A gate ----------------------------------------------------------------------------------
+
+def aa_log(layout=LAYOUT):
+    log = Log()
+    for u in range(20):
+        uid = log.user(f"u{u}")
+        for k in range(10):
+            log.add_list(uid, *((1, 2) if (u + k) % 2 else (2, 1)), phase="aa",
+                         at=T0 + timedelta(hours=k), layout=layout, teams=("cooc", "cooc_b"))
+    return log
+
+
+def test_aa_gate_passes_on_clean_log():
+    gate = aa_gate(aa_log().tables(), n_boot=N_BOOT)
+    assert set(gate) == {"slot_balance", "impression_balance", "win_rate", "log_completeness"}
+    assert all(ok for ok, _ in gate.values()), gate
+
+
+def test_aa_gate_fails_on_unbalanced_slots():
+    skewed = "AAAAARABAAABAARBABAB"  # 13 A / 5 B ~ 72/28
+    assert skewed.count("A") == 13 and len(skewed) == 20
+    gate = aa_gate(aa_log(skewed).tables(), n_boot=N_BOOT)
+    assert gate["slot_balance"][0] is False
+    assert gate["log_completeness"][0] is True
+
+
+def test_aa_gate_fails_on_list_with_19_slots():
+    log = aa_log()
+    log.add_list(log.user("short"), phase="aa", layout=LAYOUT[:19])
+    ok, detail = aa_gate(log.tables(), n_boot=N_BOOT)["log_completeness"]
+    assert ok is False and "19" in detail
+
+
+def test_aa_gate_fails_on_orphan_impression():
+    log = aa_log()
+    log.event(log.lists[0]["list_id"], "u0", 25, "impression", T0)
+    ok, _ = aa_gate(log.tables(), n_boot=N_BOOT)["log_completeness"]
+    assert ok is False
+
+
+def test_aa_gate_fails_on_unbalanced_impressions():
+    log = aa_log()
+    tables = log.tables()
+    b_slots = tables["slots"].filter(pl.col("team") == "B").select("list_id", "position")
+    tables["events"] = tables["events"].join(b_slots.with_columns(pl.lit(True).alias("_b")),
+                                             on=["list_id", "position"], how="left").filter(
+        ~((pl.col("type") == "impression") & pl.col("_b").fill_null(False)
+          & (pl.col("list_id").str.slice(-1).cast(pl.Int64) < 6))).drop("_b")
+    gate = aa_gate(tables, n_boot=N_BOOT)
+    assert gate["impression_balance"][0] is False
+    assert gate["slot_balance"][0] is True
+
+
+def test_aa_gate_handles_empty_log():
+    gate = aa_gate(Log().tables(), n_boot=100)
+    assert all(ok is False for ok, _ in gate.values())
+
+
+# --- report ------------------------------------------------------------------------------------
+
+def test_few_clusters_warning_under_10_users(tmp_path):
+    report = write_app_report(study_log(5, 10, 0.8).tables(), tmp_path, "study", TEAMS, n_boot=200)
+    assert "few clusters: interval may be too narrow" in report.read_text(encoding="utf-8")
+    report = write_app_report(study_log(12, 3, 0.8).tables(), tmp_path / "b", "study", TEAMS, n_boot=200)
+    assert "few clusters" not in report.read_text(encoding="utf-8")
+
+
+def test_report_has_week_split_and_cohort_split(tmp_path):
+    rng, log = random.Random(3), Log()
+    for u in range(12):
+        uid = log.user(f"u{u}", cohort="invited" if u < 4 else "public",
+                       consent="withdrawn" if u == 0 else "v1")
+        for k in range(6):
+            b = rng.random() < 0.7
+            log.add_list(uid, *((1, 2) if b else (2, 1)), at=T0 + timedelta(days=2 * k + u % 2), progress=12.5)
+    log.add_list("u1", path="popular", at=T0 + timedelta(days=1))
+    log.survey.append({"user_id": "u2", "answers": json.dumps({"accuracy": 4, "novelty": 2, "comment": "ok"}),
+                       "created_at": T0})
+    log.survey.append({"user_id": "u3", "answers": json.dumps({"accuracy": 5, "novelty": 3}), "created_at": T0})
+    tables = log.tables()
+
+    report = write_app_report(tables, tmp_path, "study", "cooc,als", n_boot=300,
+                              db_size_bytes=400 * 1024 ** 2)
+    text = report.read_text(encoding="utf-8")
+    assert report == tmp_path / "report.md"
+    for needle in ("Week 1", "Week 2", "invited", "public", "Verdict", "accuracy", "4.50",
+                   "withdrawn", "Cold-start rate", "Seed match rate", "Lists per user", "Playable share",
+                   "random", "Neon storage", "70%"):
+        assert needle in text, needle
+    for name in ("users", "lists", "slots", "events", "survey", "decisive_lists", "source_metrics"):
+        assert (tmp_path / f"{name}.csv").exists(), name
+    assert "ip" not in [c.lower() for c in pl.read_csv(tmp_path / "users.csv").columns]
+
+    quiet = write_app_report(tables, tmp_path / "q", "study", TEAMS, n_boot=100, db_size_bytes=10 * 1024 ** 2)
+    assert "WARNING" not in quiet.read_text(encoding="utf-8").split("## Storage")[1]
+
+
+def test_cli_app_report(tmp_path):
+    from musicrec import cli
+    from musicrec.app.lists import BuiltList, Slot
+    from musicrec.app.store import Store
+
+    url = f"sqlite:///{(tmp_path / 'app.db').as_posix()}"
+    store = Store(url)
+    store.init_schema()
+    uid = store.create_user("public", "v1")
+    slots = [Slot(p, f"t{p}", "random" if c == "R" else TEAMS["AB".index(c)], None if c == "R" else c,
+                  None, None) for p, c in enumerate(LAYOUT)]
+    lid = store.save_list(uid, "study", BuiltList("model", slots), 3, 2, ["a"], "fr")
+    store.save_events(uid, [{"event_id": f"e{p}", "list_id": lid, "position": p, "type": "impression"}
+                            for p in range(20)] + [{"event_id": "s1", "list_id": lid, "position": 1,
+                                                     "type": "save"}])
+    cli.main(["app-report", "--db", url, "--phase", "study", "--teams", "cooc,als",
+              "--out", str(tmp_path / "out"), "--n-boot", "100"])
+    (run,) = (tmp_path / "out").iterdir()
+    text = (run / "report.md").read_text(encoding="utf-8")
+    assert "Decisive lists: 1" in text and (run / "events.csv").exists()
+
+
+def test_report_warns_when_teams_do_not_match_log(tmp_path):
+    tables = aa_log().tables()  # logged as cooc vs cooc_b
+    text = write_app_report(tables, tmp_path, "aa", TEAMS, n_boot=100).read_text(encoding="utf-8")
+    assert "does not match the logged team sources (B=cooc_b)" in text
+    text = write_app_report(tables, tmp_path / "ok", "aa", "cooc,cooc_b", n_boot=100).read_text(encoding="utf-8")
+    assert "does not match" not in text
