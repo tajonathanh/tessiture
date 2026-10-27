@@ -22,6 +22,9 @@ NEON_FREE_BYTES = 512 * 1024 ** 2
 STORAGE_WARN_SHARE = 0.70
 WITHDRAWN = "withdrawn"
 THINKALOUD = "thinkaloud"  # pre-registered exclusion 2: joined with ?ref=thinkaloud
+ONE_SIDED_MIN = 3  # decisive lists, all won by one team: the sensitivity check for scripted fake users
+FAKE_SCHEMA = {"list_id": pl.String, "user_id": pl.String, "saves_a": pl.Int64, "saves_b": pl.Int64,
+               "winner": pl.String}
 
 SCHEMA = {
     "users": {"user_id": pl.String, "created_at": pl.Datetime, "consent_at": pl.Datetime,
@@ -191,6 +194,44 @@ def cluster_bootstrap(df: pl.DataFrame, n_boot: int = 10_000, seed: int = 42) ->
     per = (df.group_by("user_id").agg((pl.col("winner") == "B").sum().alias("b"), pl.len().alias("n"))
            .sort("user_id"))
     return _ratio_bootstrap(per["b"].to_numpy(), per["n"].to_numpy(), n_boot, seed)
+
+
+def _side(lo: float, hi: float) -> str | None:
+    return "B" if lo > 0.5 else "A" if hi < 0.5 else None
+
+
+def one_sided_users(d: pl.DataFrame) -> set[str]:
+    """Users with ONE_SIDED_MIN+ decisive lists, all won by the same team. Not an exclusion: honest users can
+    prefer one model. It is what scripted fake users look like (the public model zip tells a script which team
+    placed each card), so the report shows whether the verdict survives without them."""
+    per = d.group_by("user_id").agg(pl.len().alias("n"), pl.col("winner").n_unique().alias("sides"))
+    return set(per.filter((pl.col("n") >= ONE_SIDED_MIN) & (pl.col("sides") == 1))["user_id"].to_list())
+
+
+def fragility(d: pl.DataFrame, teams, lists: int = 5, n_boot: int = 2000, seed: int = 42, cap: int = 500) -> int | None:
+    """About how many scripted users (each with `lists` decisive lists, all won by one team) change the
+    verdict, or None above cap. Binary search: the seeded bootstrap is only roughly monotonic in the count."""
+    def side(df):
+        _, lo, hi = cluster_bootstrap(df, n_boot, seed)
+        return _side(lo, hi)
+
+    def with_fakes(k, w):
+        rows = [{"list_id": f"fake{i}-{j}", "user_id": f"fake{i}", "saves_a": int(w == "A"),
+                 "saves_b": int(w == "B"), "winner": w} for i in range(k) for j in range(lists)]
+        return pl.concat([d.select("list_id", "user_id", "saves_a", "saves_b", "winner"),
+                          pl.DataFrame(rows, schema=FAKE_SCHEMA)])
+
+    base = side(d)
+    best = None
+    for w in ("A", "B"):
+        if w == base or side(with_fakes(cap, w)) == base:
+            continue
+        lo, hi = 1, cap  # side(with_fakes(hi, w)) != base
+        while lo < hi:
+            mid = (lo + hi) // 2
+            lo, hi = (lo, mid) if side(with_fakes(mid, w)) != base else (mid + 1, hi)
+        best = hi if best is None else min(best, hi)
+    return best
 
 
 def verdict(lo: float, hi: float, n: int, teams) -> str:
@@ -394,6 +435,17 @@ def write_app_report(tables: dict, out: Path, phase: str, teams, db_size_bytes: 
          f"- {b} win rate: {_f(est)}, 95% CI [{_f(lo)}, {_f(hi)}] "
          f"(user-level cluster bootstrap, {n_boot:,} resamples, seed {seed})",
          f"- **Verdict: {verdict(lo, hi, d.height, (a, b))}**"]
+    one_sided = one_sided_users(d)
+    d2 = d.filter(~pl.col("user_id").is_in(list(one_sided)))
+    _, lo2, hi2 = cluster_bootstrap(d2, n_boot, seed)
+    k = fragility(d, (a, b), n_boot=min(n_boot, 2000), seed=seed)
+    L += [f"- Sensitivity, without one-sided users ({ONE_SIDED_MIN}+ decisive lists, all won by one team): "
+          f"{len(one_sided)}: {verdict(lo2, hi2, d2.height, (a, b))}",
+          "- Fragility: " + (f"about {k} scripted users with 5 decisive lists each, all for one team, would change "
+                             "the verdict" if k is not None else "no number of scripted users up to 500 changes it")]
+    if _side(lo, hi) != _side(lo2, hi2):
+        L.append("- WARNING: the verdict changes without one-sided users: rule out scripted fake users "
+                 "before trusting it")
     if mismatched.height:
         seen = ", ".join(f"{r['team']}={r['source']}" for r in mismatched.sort("team", "source").iter_rows(named=True))
         L.append(f"- WARNING: --teams {a},{b} does not match the logged team sources ({seen})")

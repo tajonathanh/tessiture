@@ -17,6 +17,8 @@ def read(name):
 
 
 class _Resp:
+    status_code = 200
+
     def __init__(self, payload):
         self._p = payload
 
@@ -31,7 +33,7 @@ class _FakeHttp:
     def __init__(self):
         self.urls = []
 
-    def get(self, url, timeout=None):
+    def get(self, url, timeout=None, allow_redirects=True):
         self.urls.append(url)
         if "page2" in url:
             return _Resp({"data": [{"title": "C", "artist": {"name": "Z"}}]})
@@ -136,7 +138,7 @@ def test_table_without_artist_title_columns_reports_columns():
 
 def test_deezer_error_body_raises(fake_http):
     class H:
-        def get(self, url, timeout=None):
+        def get(self, url, timeout=None, allow_redirects=True):
             return _Resp({"error": {"type": "DataException", "code": 800}})
 
     with pytest.raises(ImportFormatError) as e:
@@ -146,7 +148,7 @@ def test_deezer_error_body_raises(fake_http):
 
 def test_deezer_skips_malformed_tracks():
     class H:
-        def get(self, url, timeout=None):
+        def get(self, url, timeout=None, allow_redirects=True):
             return _Resp({"data": [{"title": "A", "artist": {"name": "X"}}, {"title": "B"}, {"artist": {"name": "Y"}}]})
 
     assert fetch_deezer(1, http=H()) == [("X", "A")]
@@ -154,8 +156,23 @@ def test_deezer_skips_malformed_tracks():
 
 def test_deezer_empty_playlist_raises():
     class H:
-        def get(self, url, timeout=None):
+        def get(self, url, timeout=None, allow_redirects=True):
             return _Resp({"data": []})
+
+    with pytest.raises(ImportFormatError):
+        fetch_deezer(1, http=H())
+
+
+def test_deezer_redirects_are_not_followed():
+    # ASVS v5.0.0-15.3.2. Models requests' default: a redirect is followed unless allow_redirects=False.
+    class Redirect(_Resp):
+        status_code = 302
+
+    class H:
+        def get(self, url, timeout=None, allow_redirects=True):
+            if allow_redirects:
+                return _Resp({"data": [{"title": "from elsewhere", "artist": {"name": "evil"}}]})
+            return Redirect({})
 
     with pytest.raises(ImportFormatError):
         fetch_deezer(1, http=H())

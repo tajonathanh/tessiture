@@ -83,9 +83,19 @@ One rule: **stop when the study phase has at least 180 decisive lists (counted e
 
 Users who withdraw consent later keep their pre-withdrawal lists in the analysis (report line states how many).
 
+## Robustness checks (added 2026-10-27, before any study or A/A data exists)
+
+These do not change the primary metric, the exclusions or the verdict rule. They are printed next to the verdict so that a reader can judge it:
+
+1. **Sensitivity without one-sided users.** A one-sided user has 3 or more decisive lists, all won by the same team. The verdict is recomputed without them. If the verdict changes, the report says so with a WARNING and the result is reported as **not robust to scripted fake users**, alongside the primary verdict.
+2. **Fragility.** About how many scripted users (5 decisive lists each, all for one team) would change the verdict (`fragility()` in `study/report.py`, binary search on the seeded bootstrap).
+
+Why: the security review found that a paced script with a fresh cookie per fake user passes both bot rules, and that about 6 such users overturn a null result of 30 honest users × 10 lists (tests in `tests/test_report.py`).
+
 ## Limitations
 
 - Reason lines differ by source (spec §5.4), so a careful user could infer which model produced a card.
+- The model zip is public, so a script can compute both rankings and know which team placed each card. See the robustness checks above.
 
 ## After the study
 

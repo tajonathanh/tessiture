@@ -262,6 +262,20 @@ def test_spoofed_leading_forwarded_hop_gets_no_fresh_budget(store):
     assert c.post("/api/recommend", json={"songs": SONGS}, headers=h).status_code == 429
 
 
+def test_cloudflare_client_ip_keys_the_budget(store):
+    # Live probe 2026-10-27: 62 calls under one key never hit /api/status's 60/min limit, so the last
+    # X-Forwarded-For hop changes per request in production. Cloudflare fronts Render and overwrites
+    # CF-Connecting-IP, so that header wins whatever the hops say.
+    c = make_client(store)
+    for i in range(20):
+        h = {"cf-connecting-ip": "192.0.2.1", "x-forwarded-for": f"192.0.2.1, 10.0.0.{i}"}
+        assert c.post("/api/recommend", json={"songs": SONGS}, headers=h).status_code == 200
+    h = {"cf-connecting-ip": "192.0.2.1", "x-forwarded-for": "192.0.2.1, 10.0.0.99"}
+    assert c.post("/api/recommend", json={"songs": SONGS}, headers=h).status_code == 429
+    h = {"cf-connecting-ip": "192.0.2.2", "x-forwarded-for": "192.0.2.2, 10.0.0.99"}
+    assert c.post("/api/recommend", json={"songs": SONGS}, headers=h).status_code == 200
+
+
 def test_rate_limiter_sliding_window():
     rl = RateLimiter({"r": 2})
     assert rl.allow("k", "r", 0.0) and rl.allow("k", "r", 1.0)
@@ -597,6 +611,27 @@ def test_csp_header_on_pages_and_api(client):
         assert "default-src 'self'" in csp and "script-src 'self'" in csp and "frame-ancestors 'none'" in csp
         assert "connect-src 'self' https://itunes.apple.com" in csp
         assert "unsafe-inline" not in csp
+
+
+def test_production_cookie_uses_host_prefix(store):
+    # ASVS v5.0.0-3.3.1: __Host- makes the browser refuse the cookie unless Secure, Path=/ and no Domain,
+    # so a sibling *.onrender.com app can't plant or overwrite it
+    app = create_app(make_settings(secure_cookie=True), models=FakeModels(), store=store)
+    c = TestClient(app, base_url="https://testserver")
+    r = c.post("/api/consent", json={})
+    cookie = r.headers["set-cookie"]
+    assert cookie.startswith("__Host-uid=") and "Secure" in cookie and "Path=/" in cookie
+    assert "domain" not in cookie.lower()
+    assert recommend(c).json()["list_id"] is not None  # the prefixed cookie is the one read back
+    assert c.delete("/api/me").status_code == 204 and rows(store, "users") == []
+
+
+def test_hsts_only_in_production(store):
+    # ASVS v5.0.0-3.4.1; the live app had none on 2026-10-27
+    prod = make_client(store, secure_cookie=True)
+    for r in (prod.get("/"), prod.get("/api/status")):
+        assert r.headers["strict-transport-security"] == "max-age=31536000"
+    assert "strict-transport-security" not in make_client(store).get("/").headers  # local http dev
 
 
 # --- consent version and decline -----------------------------------------------------------------

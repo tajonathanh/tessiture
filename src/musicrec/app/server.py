@@ -37,7 +37,8 @@ from musicrec.app.ratelimit import RateLimiter
 from musicrec.app.store import Store
 
 STATIC = Path(__file__).parent / "static"
-COOKIE = "uid"
+COOKIE = "uid"  # local http dev; production (https) uses HOST_COOKIE
+HOST_COOKIE = "__Host-uid"  # ASVS 3.3.1: Secure, Path=/, no Domain, or the browser drops it
 COOKIE_MAX_AGE = 400 * 24 * 3600
 LIMITS = {"import": 10, "recommend": 20, "events": 120, "consent": 10, "survey": 10, "status": 60}
 TEAMS = {"cooc", "cooc_b", "als"}
@@ -132,7 +133,10 @@ def _err(status: int, error: str, **extra) -> JSONResponse:
 
 
 def _client_ip(request: Request) -> str:
-    # The LAST hop is the one Render's proxy appends; earlier hops are whatever the client sent.
+    # Cloudflare fronts Render and overwrites CF-Connecting-IP with the real client. The last X-Forwarded-For
+    # hop changes per request there (live probe 2026-10-27), so it is only a fallback for other hosts.
+    if cf := request.headers.get("cf-connecting-ip", "").strip():
+        return cf
     fwd = request.headers.get("x-forwarded-for")
     if fwd and fwd.split(",")[-1].strip():
         return fwd.split(",")[-1].strip()
@@ -229,12 +233,14 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
+    cookie_name = HOST_COOKIE if settings.secure_cookie else COOKIE
+
     def set_cookie(resp: Response, uid: str) -> None:
-        resp.set_cookie(COOKIE, uid, max_age=COOKIE_MAX_AGE, httponly=True, samesite="lax",
+        resp.set_cookie(cookie_name, uid, max_age=COOKIE_MAX_AGE, httponly=True, samesite="lax",
                         secure=settings.secure_cookie, path="/")
 
     def clear_cookie(resp: Response) -> None:
-        resp.delete_cookie(COOKIE, httponly=True, samesite="lax", secure=settings.secure_cookie, path="/")
+        resp.delete_cookie(cookie_name, httponly=True, samesite="lax", secure=settings.secure_cookie, path="/")
 
     @app.middleware("http")
     async def consent_cookie(request: Request, call_next):
@@ -245,7 +251,7 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
                 resp.headers.setdefault(k, v)
             return resp
         # only API calls look the cookie up: pages and static files never touch the database
-        raw, uid, stale = (request.cookies.get(COOKIE) if api else None), None, False
+        raw, uid, stale = (request.cookies.get(cookie_name) if api else None), None, False
         request.state.outdated_uid = None
         if raw is not None:
             version = await run_in_threadpool(store.consent_version_of, raw) if _valid_uuid(raw) else None
@@ -259,10 +265,12 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
                 request.state.outdated_uid = raw
         request.state.uid = uid
         resp = await call_next(request)
-        if stale and not any(h.startswith(f"{COOKIE}=") for h in resp.headers.getlist("set-cookie")):
+        if stale and not any(h.startswith(f"{cookie_name}=") for h in resp.headers.getlist("set-cookie")):
             clear_cookie(resp)
         for k, v in _HEADERS.items():
             resp.headers.setdefault(k, v)
+        if settings.secure_cookie:  # production is https-only; local dev is plain http
+            resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         if request.url.path == "/" or request.url.path.startswith("/static/"):
             resp.headers["Cache-Control"] = "no-cache"  # revalidate (ETag) so a deploy's new app.js is picked up
         return resp

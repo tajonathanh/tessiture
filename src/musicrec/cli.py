@@ -187,7 +187,7 @@ def cmd_purge_cohort(args) -> None:
 def cmd_fetch_artifacts(args) -> None:
     from musicrec.app import fetch_artifacts as fa
 
-    manifest = fa.fetch_artifacts(args.url, Path(args.dest))
+    manifest = fa.fetch_artifacts(args.url, Path(args.dest), args.sha256)
     print(f"fetched and verified {len(manifest['files'])} artefact files into {args.dest}")
 
 
@@ -307,6 +307,7 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("fetch-artifacts", help="download the model artefacts zip and verify it (deploy builds)")
     s.add_argument("url")
     s.add_argument("dest")
+    s.add_argument("--sha256", required=True, help="the zip's own sha256, pinned outside it")
     s.set_defaults(func=cmd_fetch_artifacts)
 
     s = sub.add_parser("simulate-study", help="power of the pre-registered test for users x lists")
