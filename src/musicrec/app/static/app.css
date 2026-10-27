@@ -313,7 +313,7 @@ input[type="file"] { font: inherit; max-width: 100%; margin-bottom: var(--space-
 
 /* Privacy notice: one language at a time, switched by #fr / #en (no script: the CSP allows none inline).
    Without :has() support both languages stay visible, as before. */
-@supports not selector(:has(a)) { .lang-page article { scroll-margin-top: 80px; } }  /* clear the sticky bar */
+.lang-page article { scroll-margin-top: 80px; }  /* the jump to #fr/#en must land below the 61px sticky bar */
 @supports selector(:has(a)) {
   .lang-page #fr, .lang-page .to-en { display: none; }
   .lang-page:has(#fr:target) #fr { display: block; }

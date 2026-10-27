@@ -54,6 +54,7 @@ def test_privacy_language_switch():
     assert 'href="#fr" lang="fr" class="to-fr"' in page and 'href="#en" lang="en" class="to-en"' in page
     assert "@supports selector(:has(a))" in css  # without :has, both languages stay visible, never neither
     assert ".lang-page:has(#fr:target) #en" in css
+    assert ".lang-page article { scroll-margin-top: 80px; }" in css  # live 2026-10-27: title landed under the bar
 
 
 def test_no_inline_scripts_or_styles():
