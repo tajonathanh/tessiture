@@ -201,3 +201,9 @@ def test_language_switch_and_country_label_in_the_top_bar():
     assert 'id="lang-btn"' in page
     assert page.index('src="/static/i18n.js"') < page.index('src="/static/app.js"')  # strings load first
     assert 'class="sf-label"' in page  # the country box says what it is: Apple Music, not a language
+
+
+def test_pages_have_a_meta_description():
+    for page in ("index.html", "privacy.html"):
+        m = re.search(r'<meta name="description" content="([^"]+)">', _read(page))
+        assert m and 50 <= len(m.group(1)) <= 160, page
