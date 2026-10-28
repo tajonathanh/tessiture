@@ -94,7 +94,8 @@ Why: the security review found that a paced script with a fresh cookie per fake 
 
 ## Limitations
 
-- Reason lines differ by source (spec §5.4), so a careful user could infer which model produced a card.
+- ~~Reason lines differ by source (spec §5.4), so a careful user could infer which model produced a card.~~ Changed 2026-10-28, before any A/A or study data exists (`docs/redesign/adr-0001-pick-card-layout.md`): both teams now use one template, "Because you added *X*", where *X* is the seed with the largest term in the picking model's own score. Residual, measured on 300 real study lists: each model leans on different seeds, so within a list the named seed still sorts cards by team 83% of the time (it was 100% with the old lines). The user cannot tell which group is which model; what remains reflects the models' own seed reliance, not the wording.
+- Previews are missing for about 13% of model cards (cooc 14%, ALS 12%, 90 cards each, paced iTunes measurement), much more for niche tastes (60–80% on SoundCloud-style lists). The report prints playable share per source; a gap between teams would be a confound.
 - The model zip is public, so a script can compute both rankings and know which team placed each card. See the robustness checks above.
 
 ## After the study
