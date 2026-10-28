@@ -45,7 +45,18 @@
     if (lang === "fr" && data.format_tried === "table+lines") return t("err.unreadableTable");
     return own(I18N[lang].server, data.error) ? I18N[lang].server[data.error] : data.error;
   }
-  const REASON_PATTERNS = ["People who play {name} also play this", "Often played with {name}"];
+  const REASON_PATTERNS = ["Because you added {name}", "More from {name}"];
+  // The server names a seed by its catalogue key (folded, lowercase); show it as the user typed it.
+  const seedNames = new Map();
+  function rememberSeedNames(list) {
+    seedNames.clear();
+    for (const s of list) {
+      if (!s.key) continue;
+      const [artist, title] = s.key.split("\t");
+      if (!seedNames.has(title)) seedNames.set(title, s.title);
+      if (!seedNames.has(artist)) seedNames.set(artist, s.artist);
+    }
+  }
   function reasonText(r) {
     if (typeof r !== "string") return r;
     const d = I18N[lang].reasons;
@@ -53,10 +64,17 @@
     for (const p of REASON_PATTERNS) {
       const [pre, post] = p.split("{name}");
       if (r.length > pre.length + post.length && r.startsWith(pre) && r.endsWith(post)) {
-        return d[p].replace("{name}", () => r.slice(pre.length, r.length - post.length));
+        const name = r.slice(pre.length, r.length - post.length);
+        return d[p].replace("{name}", () => seedNames.get(name) || displayCase(name));
       }
     }
     return r;
+  }
+  // Catalogue keys are lowercase; a card iTunes could not match would otherwise read "did you know that ...".
+  // Only all-lowercase text is touched, so "AC/DC" or "iPhone" stay as they are.
+  function displayCase(s) {
+    s = String(s || "");
+    return s !== s.toLowerCase() ? s : s.replace(/(^|[\s(\[\-/"])(\p{Ll})/gu, (m, sep, c) => sep + c.toUpperCase());
   }
   function applyLang() {
     document.documentElement.lang = lang;
@@ -443,6 +461,7 @@
     hideError("check-error");
     setStatus("check-status", t("status.finding"));
     try {
+      rememberSeedNames(songs);
       const body = { songs: songs.map((s) => ({ artist: s.artist, title: s.title })), storefront: storefront(),
                      log: consent() === "agreed" };
       const r = await fetchWake("/api/recommend", jsonPost(body), "check-status", true);
@@ -568,6 +587,7 @@
       if (m.artworkUrl100) {
         const img = card.querySelector(".art");
         img.addEventListener("error", () => { if (img.src !== m.artworkUrl100) img.src = m.artworkUrl100; }, { once: true });
+        img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
         img.src = m.artworkUrl100.replace("100x100bb", "200x200bb");
         img.alt = t("cover", { title: card.dataset.title });
       }
@@ -584,6 +604,7 @@
       playBtn.onclick = () => play(card, pos, m);
     } else {
       card.dataset.match = card.dataset.match || "none";
+      playBtn.hidden = true;  // a play button that never works reads as broken; the text says why instead
       card.querySelector(".no-preview").hidden = false;
       logEvent("no_preview", pos);
     }
@@ -648,23 +669,31 @@
     card.dataset.artist = slot.artist;
 
     const top = el("div", "card-top");
+    // the cover is the play control: play, save and skip plus the Apple Music badge then fit one row at 360px
+    const art = el("div", "art-wrap");
+    const ph = el("span", "art-ph");
+    ph.append(icon("note"));
     const img = el("img", "art");
     img.alt = "";
     img.width = 72; img.height = 72;
     img.loading = "lazy";
     img.decoding = "async";
-    const text = el("div", "card-text");
-    card.dataset.reason = slot.reason || "";
-    text.append(el("p", "card-title", slot.title), el("p", "card-artist", slot.artist),
-                el("p", "card-reason", reasonText(slot.reason)));
-    top.append(img, text);
-
-    const actions = el("div", "card-actions");
-    const playBtn = el("button", "icon-btn play-btn");
+    // transparent until iTunes gives a cover (the note shows meanwhile); not `hidden`: a lazy image that is
+    // display:none never loads
+    const playBtn = el("button", "play-btn");
     playBtn.type = "button";
     playBtn.disabled = true;
     playBtn.setAttribute("aria-label", t("play.loading"));
     playBtn.append(icon("play"));
+    art.append(ph, img, playBtn);
+    const text = el("div", "card-text");
+    card.dataset.reason = slot.reason || "";
+    const title = el("p", "card-title", displayCase(slot.title));
+    const artist = el("p", "card-artist", displayCase(slot.artist));
+    text.append(title, artist, el("p", "card-reason", reasonText(slot.reason)));
+    top.append(art, text);
+
+    const actions = el("div", "card-actions");
 
     const saveBtn = el("button", "icon-btn save-btn");
     saveBtn.type = "button";
@@ -704,7 +733,7 @@
     const noPreview = el("span", "no-preview", t("noPreview"));
     noPreview.hidden = true;
 
-    actions.append(playBtn, saveBtn, skipBtn, el("span", "spacer"), noPreview, apple);
+    actions.append(saveBtn, skipBtn, el("span", "spacer"), noPreview, apple);
     card.append(top, actions);
     return card;
   }

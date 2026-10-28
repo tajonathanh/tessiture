@@ -31,8 +31,11 @@ class FakeModels:
         base = TRACKS[:50] if team == "als" else TRACKS[40:90]
         return [t for t in base if t not in seeds][: min(k, self.rank_len)]
 
-    def top_seed(self, seeds, track):
-        return seeds[-1]
+    def top_seed(self, seeds, track, team="cooc"):
+        return seeds[0] if team == "als" else seeds[-1]
+
+    def top_seed_artist(self, known, artist):
+        return known[-1]
 
     def artist_rank(self, artists, k):
         return [a for a in ["art3"] if a not in artists][:k]
@@ -110,9 +113,9 @@ def test_aa_phase_uses_cooc_b_label():
     assert {s.source for s in b.slots if s.team == "B"} == {"cooc_b"}
     for s in b.slots:
         if s.team == "A":
-            assert s.reason in ("Often played with song one", "Popular with listeners right now")
+            assert s.reason in ("Because you added song one", "Popular with listeners right now")
         if s.team == "B":
-            assert s.reason in ("Often played with song one", "Popular with listeners right now")
+            assert s.reason in ("Because you added song one", "Popular with listeners right now")
 
 
 def test_artist_fallback_when_no_track_matched():
@@ -122,7 +125,13 @@ def test_artist_fallback_when_no_track_matched():
     assert sum(s.source == "random" for s in b.slots) == 2
     non_random = [s for s in b.slots if s.source != "random"]
     assert all(s.source == "artist_fallback" and s.team is None and s.team_first is None for s in non_random)
-    assert all(s.reason == "People who play art2 also play this" for s in non_random)
+    # related artists' tracks name the seed artist they came from; seed artists' own tracks say "More from"
+    for s in non_random:
+        artist = s.track.partition("\t")[0]
+        if artist in ("art1", "art2"):
+            assert s.reason == f"More from {artist}"
+        else:
+            assert s.reason == "Because you added art1"
     assert any(s.track.startswith("art3\t") for s in non_random)
 
 
@@ -138,14 +147,16 @@ def test_popular_when_nothing_matched():
 
 
 def test_reasons_exact_copy():
+    # both teams use one template, each naming the seed that contributed most in its own model, so the
+    # reason line neither reveals the team nor gives one model a more convincing explanation
     b = build_list(SEEDS, [], FakeModels(), ("cooc", "als"), random.Random(0))
     assert BANNER_POPULAR == "We don't know these songs yet — here's what's popular"
     for s in b.slots:
         if s.source == "random":
-            assert s.reason == "Wildcard — helps the app learn"
+            assert s.reason == "Wildcard — picked at random"
         elif s.source == "als":
-            assert s.reason == "Matches the overall feel of your list"
+            assert s.reason == "Because you added song one"
         else:
             assert s.source == "cooc"
-            assert s.reason == "Often played with song two"
-    assert any(s.source == "cooc" for s in b.slots)
+            assert s.reason == "Because you added song two"
+    assert {s.source for s in b.slots} >= {"cooc", "als"}

@@ -35,8 +35,11 @@ class FakeModels:
         base = TRACKS[:50] if team == "als" else TRACKS[40:90]
         return [t for t in base if t not in seeds][:k]
 
-    def top_seed(self, seeds, track):
+    def top_seed(self, seeds, track, team="cooc"):
         return seeds[-1]
+
+    def top_seed_artist(self, known, artist):
+        return known[-1]
 
     def artist_rank(self, artists, k):
         return [a for a in ["art3"] if a not in artists][:k]

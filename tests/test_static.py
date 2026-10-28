@@ -193,7 +193,7 @@ def test_every_server_message_has_a_translation():
     sent |= {server.TOO_MANY, f"Too many lines (max {importers.MAX_LINES})", "Can't read this playlist — is it public?"}
     assert sorted(sent - server_msgs) == []
     reasons = set(_strings()["en"]["reasons"])
-    assert {lists.BANNER_POPULAR, lists.REASON_POPULAR, lists.REASON_ALS, lists.REASON_RANDOM} <= reasons
+    assert {lists.BANNER_POPULAR, lists.REASON_POPULAR, lists.REASON_RANDOM, lists.REASON_BECAUSE, lists.REASON_MORE} <= reasons
 
 
 def test_language_switch_and_country_label_in_the_top_bar():

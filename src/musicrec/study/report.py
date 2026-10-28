@@ -338,6 +338,34 @@ def source_metrics(cards: pl.DataFrame, teams, n_boot: int, seed: int) -> pl.Dat
                                       "median_play_progress_s": pl.Float64, "playable_share": pl.Float64})
 
 
+def position_curve(cards: pl.DataFrame) -> pl.DataFrame:
+    """Random slots by list position. Their positions and tracks are drawn at random, so differences between
+    rows are the layout's position effect alone. Not conditioned on impression: being seen is part of it."""
+    rnd = cards.filter(pl.col("source") == "random").with_columns(
+        (pl.col("saved") | pl.col("progress").is_not_null()).alias("engaged"))
+    out = (rnd.group_by("position").agg(pl.len().alias("cards"), pl.col("impressed").mean().alias("seen_rate"),
+                                        pl.col("engaged").mean().alias("play_or_save_rate"))
+           .sort("position"))
+    return pl.DataFrame({"position": range(N_SLOTS)}, schema={"position": pl.Int64}).join(
+        out, on="position", how="left").with_columns(pl.col("cards").fill_null(0))
+
+
+def position_chart(curve: pl.DataFrame, width: int = 24) -> list[str]:
+    """Text bars from a zero baseline; full width = the largest rate, stated under the chart."""
+    top = curve["play_or_save_rate"].max()
+    if curve["cards"].sum() == 0 or top is None:
+        return ["(no random slots yet)"]
+    rows = []
+    for r in curve.iter_rows(named=True):
+        rate = r["play_or_save_rate"]
+        bar = "█" * round(width * rate / top) if rate and top else ""
+        rows.append(f"{r['position']:>2} | {bar:<{width}} {_f(rate, 2):>4}  seen {_f(r['seen_rate'], 2):>4}  "
+                    f"n={r['cards']}")
+    return ["```", "pos | play or save rate (random slots)", *rows, "```", "",
+            f"Full bar = {_f(top, 2)}. Rows with small n are noise; a steep fall after the first rows means "
+            "position, not the model, is driving engagement."]
+
+
 def _split(d: pl.DataFrame, by: str, n_boot: int, seed: int) -> pl.DataFrame:
     rows = []
     for (key,), g in sorted(d.group_by(by), key=lambda kv: str(kv[0][0])):
@@ -408,6 +436,7 @@ def write_app_report(tables: dict, out: Path, phase: str, teams, db_size_bytes: 
 
     cards = _cards(t, lists)
     sources = source_metrics(cards, (a, b), n_boot, seed)
+    curve = position_curve(cards)
     gate = aa_gate(t, phase, n_boot, seed)
     if phase != "aa":
         gate.pop("win_rate")  # A/A-only check; in the study the win rate is the result, not a sanity check
@@ -479,6 +508,7 @@ def write_app_report(tables: dict, out: Path, phase: str, teams, db_size_bytes: 
           "", "### Week split (novelty; weeks from the phase's first list)", "",
           *_md_table(weeks.with_columns(pl.format("Week {}", pl.col("week")).alias("week"))), "",
           "### Cohort split", "", *_md_table(cohorts), "",
+          "### Position bias (random slots)", "", *position_chart(curve), "",
           "### ResQue mean per item", ""]
     L += _md_table(resque) if survey.height else ["(no survey answers)"]
     L += ["", "## Storage", ""]
@@ -495,7 +525,8 @@ def write_app_report(tables: dict, out: Path, phase: str, teams, db_size_bytes: 
     for name in SCHEMA:
         t[name].write_csv(out / f"{name}.csv")
     for name, df in [("decisive_lists", dl), ("source_metrics", sources), ("week_split", weeks),
-                     ("cohort_split", cohorts), ("gate", gate_df), ("resque", resque)]:
+                     ("cohort_split", cohorts), ("gate", gate_df), ("resque", resque),
+                     ("position_curve", curve)]:
         df.write_csv(out / f"{name}.csv")
     report = out / "report.md"
     report.write_text("\n".join(L), encoding="utf-8")

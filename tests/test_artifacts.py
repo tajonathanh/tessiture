@@ -4,6 +4,7 @@ import random
 import subprocess
 import sys
 
+import numpy as np
 import polars as pl
 import pytest
 
@@ -145,3 +146,31 @@ def test_export_models_command(tmp_path, monkeypatch, sessions, capsys):
     printed = capsys.readouterr().out
     assert '"als_items.npy"' in printed and "MB on disk" in printed and "tracemalloc peak" in printed
     assert Models.load(tmp_path / "art").knows("a\tb")
+
+
+def test_als_top_seed_is_largest_term_of_the_score(exported):
+    # the ALS score is linear in the seeds: y_i . u with u = A^-1 (alpha * sum y_s), so seed s contributes
+    # alpha * y_i . A^-1 y_s and the terms add up to the full score
+    path, _ = exported
+    m = Models.load(path)
+    seeds = ["a\tb", "e\tc", "i\tf"]
+    cols = sorted(m._index[s] for s in seeds)
+    ys = m._y[cols].astype(np.float32)
+    a = m._yty + m._reg * np.eye(len(m._yty), dtype=np.float32) + (m._alpha - 1) * (ys.T @ ys)
+    u = np.linalg.solve(a, m._alpha * ys.sum(axis=0))
+    for track in ["b\td", "f\te", "k\tb", "a\tc"]:
+        y = m._y[m._index[track]].astype(np.float32)
+        terms = {s: float(m._alpha * y @ np.linalg.solve(a, m._y[m._index[s]].astype(np.float32))) for s in seeds}
+        assert math.isclose(sum(terms.values()), float(y @ u), rel_tol=1e-3, abs_tol=1e-5)
+        assert m.top_seed(seeds, track, "als") == max(seeds, key=terms.get)
+    assert m.top_seed(["q\tnope", "e\tc"], "f\te", "als") == "e\tc"
+
+
+def test_top_seed_artist_is_most_co_listened(exported):
+    path, _ = exported
+    m = Models.load(path)
+    known = [a for a in m.artists[:3]]
+    target = m.artists[3]
+    cos = (m._xa[:, [m._a_index[a] for a in known]].T @ m._xa[:, [m._a_index[target]]]).toarray().ravel()
+    assert m.top_seed_artist(known, target) == known[int(np.argmax(cos))]
+    assert m.top_seed_artist(["nobody", known[1]], "nobody either") == "nobody"
