@@ -1,32 +1,45 @@
-/* which one?: mobile-first, light and high contrast; dark mode follows the system.
-   Tokens chosen with ui-ux-pro-max: its "music streaming" system is an indigo + "play green" palette
-   (dark/OLED); the light theme below darkens the same hues so every text pair is >= 4.5:1 on white. */
+/* which one?: mobile-first, lofi / Ghibli look taken from the logo: dusk sky, cream paper, plum ink, coral
+   headphones, green hills. Dark mode follows the system (the same scene at night). Every text pair is >= 4.5:1
+   (checked with the WCAG formula); fonts are self-hosted (the CSP allows nothing third-party).
+   Pick cards look the same whichever team picked them: nothing here may depend on the source. */
+@font-face {
+  font-family: "Nunito Sans"; font-style: normal; font-weight: 200 1000; font-display: swap;
+  src: url("/static/fonts/nunito-sans-latin-wght.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Varela Round"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("/static/fonts/varela-round-latin-400.woff2") format("woff2");
+}
 :root {
   color-scheme: light dark;
 
-  /* colour: semantic tokens (light) */
-  --color-bg: #ffffff;
-  --color-surface: #f1f5f9;
-  --color-card: #ffffff;
-  --color-fg: #0f172a;           /* 17.8:1 on bg */
-  --color-muted-fg: #475569;     /* 7.6:1 on bg */
-  --color-border: #cbd5e1;
-  --color-border-strong: #64748b;
-  --color-primary: #4338ca;      /* indigo-700, 7.9:1 on bg */
+  /* colour: semantic tokens (light = late afternoon) */
+  --color-bg: #fbf4e6;           /* cream paper */
+  --color-surface: #f3e9d6;
+  --color-card: #fffdf8;
+  --color-fg: #3b3355;           /* plum ink, 11.5:1 on card */
+  --color-muted-fg: #685a75;     /* 6.2:1 on card */
+  --color-border: #e2d3bb;
+  --color-border-strong: #8b7b8f;  /* 3.9:1, control outlines */
+  --color-primary: #a8432f;      /* deep headphone coral, white text 6.0:1 */
   --color-on-primary: #ffffff;
-  --color-primary-soft: #e0e7ff;
-  --color-play: #15803d;         /* "play green", 5.0:1 with white text */
+  --color-primary-soft: #fbe3da;
+  --color-play: #4f7346;         /* hill green */
   --color-on-play: #ffffff;
-  --color-save: #be123c;         /* rose-700, 6.1:1 on bg */
-  --color-save-soft: #ffe4e6;
-  --color-danger: #b91c1c;
+  --color-save: #b23a48;
+  --color-save-soft: #fbe1e4;
+  --color-danger: #a8322a;
   --color-on-danger: #ffffff;
-  --color-ring: #4338ca;
-  --color-banner-bg: #fef3c7;
-  --color-banner-fg: #78350f;
+  --color-ring: #3b3355;
+  --color-banner-bg: #fde7b8;    /* low sun */
+  --color-banner-fg: #6b3d12;
+  --sky-top: #e3e5f6;            /* the logo's sky, washed out so text stays dark-on-light */
+  --sky-mid: #f7e4e6;
+  --hills: url("/static/hills.svg");
 
-  /* type: system stack (the CSP allows no third-party fonts); Inter if installed */
-  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* type: self-hosted Nunito Sans (body) + Varela Round (headings), "Soft Rounded" pairing from ui-ux-pro-max */
+  --font-sans: "Nunito Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Varela Round", "Nunito Sans", system-ui, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
   --text-sm: 0.875rem;
   --text-base: 1rem;
@@ -47,39 +60,42 @@
   --space-5: 24px;
   --space-6: 32px;
   --space-7: 48px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
+  --radius-sm: 10px;
+  --radius-md: 18px;
   --radius-pill: 999px;
   --touch: 44px;
   --art: 72px;
   --max-w: 560px;
-  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.08), 0 1px 1px rgb(15 23 42 / 0.04);
+  --shadow-card: 0 1px 0 rgb(59 51 85 / 0.05), 0 8px 18px -10px rgb(59 51 85 / 0.25);
   --dur: 180ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --color-bg: #0f0f23;
-    --color-surface: #27273b;
-    --color-card: #1b1b30;
-    --color-fg: #f8fafc;
-    --color-muted-fg: #a5b0c2;
-    --color-border: #3a3a58;
-    --color-border-strong: #8b93a7;
-    --color-primary: #a5b4fc;
-    --color-on-primary: #1e1b4b;
-    --color-primary-soft: #312e81;
-    --color-play: #22c55e;
-    --color-on-play: #0f172a;
-    --color-save: #fb7185;
-    --color-save-soft: #4c0519;
-    --color-danger: #f87171;
-    --color-on-danger: #0f172a;
-    --color-ring: #ffffff;
-    --color-banner-bg: #422006;
-    --color-banner-fg: #fde68a;
-    --shadow-card: none;
+  :root {  /* the same scene at night */
+    --color-bg: #1d1a2c;
+    --color-surface: #332c4a;
+    --color-card: #28233c;
+    --color-fg: #fff3d1;         /* warm moonlight, 13.6:1 on card */
+    --color-muted-fg: #cdbfd8;
+    --color-border: #4a4064;
+    --color-border-strong: #a596b4;
+    --color-primary: #f4a58f;
+    --color-on-primary: #2a2040;
+    --color-primary-soft: #4a2f3a;
+    --color-play: #a9c492;
+    --color-on-play: #1d1a2c;
+    --color-save: #f49aa6;
+    --color-save-soft: #4c2333;
+    --color-danger: #f6a39a;
+    --color-on-danger: #1d1a2c;
+    --color-ring: #fff3d1;
+    --color-banner-bg: #4a3418;
+    --color-banner-fg: #fde7b8;
+    --sky-top: #2e3157;
+    --sky-mid: #3a2d4c;
+    --hills: url("/static/hills-dark.svg");
+    --shadow-card: 0 8px 18px -10px rgb(0 0 0 / 0.6);
   }
 }
 
@@ -89,7 +105,8 @@ html { -webkit-text-size-adjust: 100%; }
 
 body {
   margin: 0;
-  background: var(--color-bg);
+  background: linear-gradient(180deg, var(--sky-top) 0, var(--sky-mid) 140px, var(--color-bg) 360px) no-repeat,
+              var(--color-bg);
   color: var(--color-fg);
   font-family: var(--font-sans);
   font-size: var(--text-base);
@@ -103,7 +120,7 @@ a { color: var(--color-primary); text-underline-offset: 2px; }
 
 :focus-visible { outline: 3px solid var(--color-ring); outline-offset: 2px; }
 
-h1 { font-size: var(--text-2xl); line-height: var(--leading-tight); margin: var(--space-4) 0 var(--space-3); }
+h1 { font-family: var(--font-display); font-weight: 400; font-size: var(--text-2xl); line-height: var(--leading-tight); margin: var(--space-5) 0 var(--space-3); }
 h2, .h3 { font-size: var(--text-lg); line-height: var(--leading-tight); margin: var(--space-5) 0 var(--space-2); }
 p { margin: 0 0 var(--space-3); }
 
@@ -124,17 +141,18 @@ p { margin: 0 0 var(--space-3); }
   position: sticky; top: 0; z-index: 10;
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
   padding: var(--space-2) max(var(--space-4), env(safe-area-inset-right)) var(--space-2) max(var(--space-4), env(safe-area-inset-left));
-  background: var(--color-bg);
-  border-bottom: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--sky-top) 82%, transparent);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
 }
 .topbar-right { display: flex; align-items: center; gap: var(--space-2); }
 .brand {
-  font: inherit; font-weight: var(--weight-bold); font-size: var(--text-lg);
+  font: inherit; font-family: var(--font-display); font-weight: 400; font-size: var(--text-xl);
   color: var(--color-fg); background: none; border: 0; padding: 0 var(--space-1);
   min-height: var(--touch); cursor: pointer; display: inline-flex; align-items: center; text-decoration: none;
   gap: var(--space-2);
 }
-.brand-logo { width: 32px; height: 32px; border-radius: 8px; flex: none; }
+.brand-logo { width: 36px; height: 36px; border-radius: 10px; flex: none; box-shadow: 0 2px 6px rgb(59 51 85 / 0.25); }
 
 main {
   flex: 1;
@@ -149,7 +167,11 @@ main {
   text-align: center;
   font-size: var(--text-sm);
   color: var(--color-muted-fg);
-  border-top: 1px solid var(--color-border);
+}
+.footer::before {  /* the logo's hills, purely decorative */
+  content: ""; display: block; height: 56px;
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) var(--space-4);
+  background: var(--hills) center bottom / 100% 100% no-repeat;
 }
 .footer p { margin: 0 0 var(--space-1); }
 
@@ -162,7 +184,7 @@ main {
   display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--space-2);
   min-height: var(--touch); padding: var(--space-2) var(--space-4);
   font: inherit; font-weight: var(--weight-bold);
-  border-radius: var(--radius-sm); border: 2px solid transparent;
+  border-radius: var(--radius-pill); border: 2px solid transparent;
   cursor: pointer; text-decoration: none;
   transition: background-color var(--dur) var(--ease), opacity var(--dur) var(--ease);
 }
@@ -193,6 +215,12 @@ textarea, input[type="url"], input[type="search"], input[type="text"] {
   margin-bottom: var(--space-3);
 }
 input[type="file"] { font: inherit; max-width: 100%; margin-bottom: var(--space-3); }
+input[type="file"]::file-selector-button {
+  font: inherit; font-weight: var(--weight-bold); margin-right: var(--space-3);
+  min-height: var(--touch); padding: 0 var(--space-4); cursor: pointer;
+  color: var(--color-primary); background: var(--color-card);
+  border: 2px solid var(--color-primary); border-radius: var(--radius-pill);
+}
 .row input { margin-bottom: 0; }
 
 .or { text-align: center; color: var(--color-muted-fg); margin: var(--space-4) 0 0; }
@@ -215,6 +243,7 @@ input[type="file"] { font: inherit; max-width: 100%; margin-bottom: var(--space-
   min-height: var(--touch); border: 0; border-radius: var(--radius-sm);
   background: transparent; color: var(--color-fg); cursor: pointer;
 }
+.tabs, .tab { border-radius: var(--radius-pill); }
 .tab[aria-selected="true"] { background: var(--color-card); color: var(--color-primary); font-weight: var(--weight-bold); box-shadow: var(--shadow-card); }
 
 /* messages */
@@ -227,7 +256,7 @@ input[type="file"] { font: inherit; max-width: 100%; margin-bottom: var(--space-
 .error ul { margin: var(--space-2) 0 0; padding-left: var(--space-5); }
 .note { background: var(--color-surface); border-radius: var(--radius-sm); padding: var(--space-3); margin-bottom: var(--space-3); }
 .note ul { margin: var(--space-1) 0 0; padding-left: var(--space-5); }
-.banner { background: var(--color-banner-bg); color: var(--color-banner-fg); border-radius: var(--radius-sm); padding: var(--space-3); font-weight: var(--weight-medium); }
+.banner { border-left: 4px solid var(--color-banner-fg); background: var(--color-banner-bg); color: var(--color-banner-fg); border-radius: var(--radius-sm); padding: var(--space-3); font-weight: var(--weight-medium); }
 
 /* lists (check, search, saved) */
 .list { list-style: none; margin: 0; padding: 0; }
@@ -296,7 +325,7 @@ input[type="file"] { font: inherit; max-width: 100%; margin-bottom: var(--space-
 .card-text { flex: 1; min-width: 0; }
 /* long titles take at most two lines and artists one; the full text stays in the DOM for screen readers */
 .card-title {
-  font-weight: var(--weight-bold); font-size: var(--text-lg); line-height: var(--leading-tight); overflow-wrap: anywhere; margin: 0 0 2px;
+  font-weight: 800; font-size: var(--text-lg); line-height: var(--leading-tight); overflow-wrap: anywhere; margin: 0 0 2px;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
 }
 .card-artist {
@@ -336,6 +365,14 @@ input[type="file"] { font: inherit; max-width: 100%; margin-bottom: var(--space-
 .prose li { margin-bottom: var(--space-1); }
 .prose hr { border: 0; border-top: 1px solid var(--color-border); margin: var(--space-7) 0; }
 
+/* the smallest phones (320 px): the logo alone names the app; the words stay for screen readers */
+@media (max-width: 359px) {
+  .brand-name {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+}
+
 /* Privacy notice: one language at a time, switched by #fr / #en (no script: the CSP allows none inline).
    Without :has() support both languages stay visible, as before. */
 .lang-page article { scroll-margin-top: 80px; }  /* the jump to #fr/#en must land below the 61px sticky bar */
@@ -365,6 +402,8 @@ input[type="file"] { font: inherit; max-width: 100%; margin-bottom: var(--space-
     overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
   }
   .topbar { gap: var(--space-1); }
+  .brand { font-size: var(--text-lg); gap: 6px; }
+  .brand-logo { width: 32px; height: 32px; }
   .lang-btn, .saved-btn { padding: var(--space-2); }
   .topbar-right { gap: var(--space-1); }
 }

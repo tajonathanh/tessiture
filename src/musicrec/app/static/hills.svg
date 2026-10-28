@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 80" preserveAspectRatio="none" aria-hidden="true">
+  <!-- the two hills of the logo, stretched into a footer strip -->
+  <path d="M0 52 Q280 8 600 36 Q900 62 1200 20 L1200 80 L0 80 Z" fill="#9db985"/>
+  <path d="M0 70 Q330 40 680 64 Q980 84 1200 54 L1200 80 L0 80 Z" fill="#6f9264"/>
+</svg>

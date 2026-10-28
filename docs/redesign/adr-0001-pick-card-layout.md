@@ -68,3 +68,12 @@ Unchanged: API, event types, slot logging, team-draft, random slots, report verd
 - Cold start of the free Render service (42.6 s) is unchanged. A keep-alive ping needs an external pinger
   (GitHub Actions on a private repo would cost ≈4,300 min/month, over the free 2,000).
 - Matcher false miss seen once ("siouxxie" vs iTunes "siouxxie sixxsta"); not changed.
+
+## Addendum 2026-10-28: lofi look
+
+Visual restyle to match the logo (dusk sky band, cream paper, plum ink, coral, green hills in the footer; a
+night version in dark mode), self-hosted Varela Round + Nunito Sans (OFL, licences in `static/fonts/`). CSS only
+plus a `brand-name` span; no rule depends on the card's source, so cards stay identical across teams. Checks:
+every text pair ≥ 4.5:1 by the WCAG formula; axe 0 violations on all screens, light and dark; Lighthouse mobile
+99 / 100 / 100 / 100 (FCP 1.1 s with the body font preloaded, CLS 0.015); no horizontal overflow at 320, 360
+and 390 px in EN and FR (320 px overflowed by ~35 px before, on the old style too).

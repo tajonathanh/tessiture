@@ -7,13 +7,14 @@
 <meta name="description" content="Add a playlist from any service and get 20 song picks with previews. A student project comparing two music recommenders.">
 <title>which one?</title>
 <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="preload" href="/static/fonts/nunito-sans-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/i18n.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
 <header class="topbar">
-  <button type="button" class="brand" id="home-btn"><img class="brand-logo" src="/static/logo.svg" alt="" width="32" height="32">which one?</button>
+  <button type="button" class="brand" id="home-btn"><img class="brand-logo" src="/static/logo.svg" alt="" width="32" height="32"><span class="brand-name">which one?</span></button>
   <div class="topbar-right">
     <button type="button" class="btn btn-ghost lang-btn" id="lang-btn" lang="fr"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.8 2.6 15.2 0 18M12 3c-2.6 2.8-2.6 15.2 0 18"/></svg><span class="long" data-i18n="lang.switch">Français</span><span class="short" data-i18n="lang.short">FR</span></button>
     <label class="sf-label" for="storefront"><span aria-hidden="true">♪</span><span class="sf-text" data-i18n="sf.label">Apple Music</span></label>

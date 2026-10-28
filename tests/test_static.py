@@ -207,3 +207,15 @@ def test_pages_have_a_meta_description():
     for page in ("index.html", "privacy.html"):
         m = re.search(r'<meta name="description" content="([^"]+)">', _read(page))
         assert m and 50 <= len(m.group(1)) <= 160, page
+
+
+def test_fonts_and_images_in_the_stylesheet_are_self_hosted_and_licensed():
+    css = _read("app.css")
+    urls = re.findall(r'url\("?([^")]+)"?\)', css)
+    assert urls and all(u.startswith("/static/") for u in urls), urls  # the CSP allows 'self' only
+    static = Path(__file__).parents[1] / "src" / "musicrec" / "app" / "static"
+    for u in urls:
+        assert (static / u.removeprefix("/static/")).is_file(), u
+    fonts = sorted((static / "fonts").glob("*.woff2"))
+    assert len(fonts) == 2
+    assert len(list((static / "fonts").glob("OFL-*.txt"))) == len(fonts)  # SIL OFL: licence ships with the font
