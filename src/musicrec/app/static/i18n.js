@@ -114,10 +114,9 @@ window.I18N = {
     "reasons": {
       "We don't know these songs yet — here's what's popular": "We don't know these songs yet — here's what's popular",
       "Popular with listeners right now": "Popular with listeners right now",
-      "Matches the overall feel of your list": "Matches the overall feel of your list",
-      "Wildcard — helps the app learn": "Wildcard — helps the app learn",
-      "People who play {name} also play this": "People who play {name} also play this",
-      "Often played with {name}": "Often played with {name}"
+      "Wildcard — picked at random": "Wildcard — picked at random",
+      "Because you added {name}": "Because you added {name}",
+      "More from {name}": "More from {name}"
     }
   },
   "fr": {
@@ -232,10 +231,9 @@ window.I18N = {
     "reasons": {
       "We don't know these songs yet — here's what's popular": "Nous ne connaissons pas encore ces chansons : voici ce qui est populaire",
       "Popular with listeners right now": "Populaire en ce moment",
-      "Matches the overall feel of your list": "Dans l'ambiance générale de votre liste",
-      "Wildcard — helps the app learn": "Joker : aide l'application à apprendre",
-      "People who play {name} also play this": "Les personnes qui écoutent {name} écoutent aussi ceci",
-      "Often played with {name}": "Souvent écoutée avec {name}"
+      "Wildcard — picked at random": "Joker : choisi au hasard",
+      "Because you added {name}": "Parce que vous avez ajouté {name}",
+      "More from {name}": "Encore de {name}"
     }
   }
 };

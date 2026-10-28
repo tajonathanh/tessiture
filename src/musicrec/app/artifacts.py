@@ -157,14 +157,18 @@ class Models:
         u = np.asarray(self._xn[:, cols].sum(axis=1)).ravel()
         return top_k(self._xn_t @ u, self.tracks, set(seeds), k)
 
-    def _als(self, seeds: list[str], k: int) -> list[str]:
+    def _als_system(self, cols: list[int]) -> tuple[np.ndarray, np.ndarray]:
         # implicit 0.7.3 recalculate_user with binary r: confidence c = alpha on the seeds, and
         # u = (YtY + reg*I + (alpha - 1) * Ys^T Ys)^-1 (alpha * sum of seed rows)
+        ys = self._y[cols].astype(np.float32)
+        a = self._yty + self._reg * np.eye(len(self._yty), dtype=np.float32) + (self._alpha - 1) * (ys.T @ ys)
+        return ys, a
+
+    def _als(self, seeds: list[str], k: int) -> list[str]:
         cols = sorted({self._index[s] for s in seeds if s in self._index})
         if not cols:
             return []
-        ys = self._y[cols].astype(np.float32)
-        a = self._yty + self._reg * np.eye(len(self._yty), dtype=np.float32) + (self._alpha - 1) * (ys.T @ ys)
+        ys, a = self._als_system(cols)
         u = np.linalg.solve(a, self._alpha * ys.sum(axis=0)).astype(np.float32)
         scores = np.empty(len(self._y), np.float32)
         for s in range(0, len(self._y), _CHUNK):
@@ -179,14 +183,29 @@ class Models:
                     break
         return out
 
-    def top_seed(self, seeds: list[str], track: str) -> str:
-        """The seed whose cosine with `track` is largest (first seed on ties or if nothing is known)."""
-        known = [s for s in seeds if s in self._index]
+    def top_seed(self, seeds: list[str], track: str, team: str = "cooc") -> str:
+        """The seed with the largest term in `team`'s score for `track` (first seed on ties or if nothing is
+        known). cooc: the seed's cosine with the track. als: the score y_i . u is linear in the seeds, so seed s
+        adds alpha * y_i . A^-1 y_s."""
+        known = list(dict.fromkeys(s for s in seeds if s in self._index))
         if not known or track not in self._index:
             return seeds[0]
         cols = [self._index[s] for s in known]
-        contrib = (self._xn[:, cols].T @ self._xn[:, [self._index[track]]]).toarray().ravel()
+        if team == "als":
+            ys, a = self._als_system(sorted(set(cols)))  # the same system _als solves for these seeds
+            contrib = self._y[self._index[track]].astype(np.float32) @ np.linalg.solve(a, self._y[cols].astype(np.float32).T)
+        else:
+            contrib = (self._xn[:, cols].T @ self._xn[:, [self._index[track]]]).toarray().ravel()
         return known[int(np.argmax(contrib))]
+
+    def top_seed_artist(self, known: list[str], artist: str) -> str:
+        """The seed artist most co-listened with `artist` (first one on ties or if nothing is known)."""
+        ok = [a for a in known if a in self._a_index]
+        if not ok or artist not in self._a_index:
+            return known[0]
+        cols = [self._a_index[a] for a in ok]
+        contrib = (self._xa[:, cols].T @ self._xa[:, [self._a_index[artist]]]).toarray().ravel()
+        return ok[int(np.argmax(contrib))]
 
     def artist_rank(self, artists: list[str], k: int) -> list[str]:
         """Artists most co-listened with the given ones (cosine over sessions), inputs excluded."""

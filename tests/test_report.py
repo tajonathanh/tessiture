@@ -514,3 +514,42 @@ def test_cli_app_report_window_and_post_phase(tmp_path):
     (run,) = (tmp_path / "out").iterdir()
     text = (run / "report.md").read_text(encoding="utf-8")
     assert "phase `post`" in text and "2000-01-01T00:00Z" in text and "2100-01-01T00:00Z" in text
+
+
+def _random_cards(rows):
+    """rows: (position, impressed, saved, progress) for random slots, plus one model card that must be ignored."""
+    data = [{"list_id": f"l{i}", "position": p, "source": "random", "user_id": "u", "impressed": imp,
+             "saved": sv, "progress": pr} for i, (p, imp, sv, pr) in enumerate(rows)]
+    data.append({"list_id": "lx", "position": 0, "source": "cooc", "user_id": "u", "impressed": True,
+                 "saved": True, "progress": 5.0})
+    return pl.DataFrame(data, schema={"list_id": pl.String, "position": pl.Int64, "source": pl.String,
+                                      "user_id": pl.String, "impressed": pl.Boolean, "saved": pl.Boolean,
+                                      "progress": pl.Float64})
+
+
+def test_position_curve_uses_random_slots_only_and_counts_unseen_cards():
+    from musicrec.study.report import position_curve
+    curve = position_curve(_random_cards([(0, True, True, None), (0, True, False, 3.0), (0, False, False, None),
+                                          (19, True, False, None)]))
+    assert curve.height == 20 and curve["cards"].sum() == 4
+    p0 = curve.row(0, named=True)
+    assert p0["cards"] == 3 and abs(p0["play_or_save_rate"] - 2 / 3) < 1e-9 and abs(p0["seen_rate"] - 2 / 3) < 1e-9
+    assert curve.row(19, named=True)["play_or_save_rate"] == 0
+    assert curve.row(7, named=True)["cards"] == 0
+
+
+def test_position_chart_bars_start_at_zero_and_state_the_scale():
+    from musicrec.study.report import position_chart, position_curve
+    lines = position_chart(position_curve(_random_cards([(0, True, True, None), (1, True, True, None),
+                                                         (1, True, False, None)])), width=10)
+    text = "\n".join(lines)
+    assert " 0 | ██████████ 1.00" in text and " 1 | █████      0.50" in text
+    assert "Full bar = 1.00" in text
+    assert position_chart(position_curve(_random_cards([]))) == ["(no random slots yet)"]
+
+
+def test_report_includes_position_bias_section(tmp_path):
+    report = write_app_report(study_log(12, 3, 0.8).tables(), tmp_path, "study", TEAMS, n_boot=100)
+    text = report.read_text(encoding="utf-8")
+    assert "### Position bias (random slots)" in text
+    assert (tmp_path / "position_curve.csv").is_file()

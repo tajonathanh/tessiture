@@ -4,9 +4,12 @@ import random
 from dataclasses import dataclass
 
 BANNER_POPULAR = "We don't know these songs yet — here's what's popular"
-REASON_ALS = "Matches the overall feel of your list"
+# One template for both teams, naming the seed with the largest term in the picking model's own score: the line is
+# true for either model and does not tell the user (or tilt their click) which team picked the card.
+REASON_BECAUSE = "Because you added {name}"
+REASON_MORE = "More from {name}"
 REASON_POPULAR = "Popular with listeners right now"
-REASON_RANDOM = "Wildcard — helps the app learn"
+REASON_RANDOM = "Wildcard — picked at random"
 _RANK_K = 200
 
 
@@ -77,8 +80,8 @@ def _random_tracks(models, taken: set[str], k: int, rng: random.Random) -> list[
 
 def _fallback_picks(known: list[str], models, k: int) -> list[tuple[str, str]]:
     """(track, reason) pairs: related artists' top tracks, then the seed artists' own, then popular."""
-    reason = f"People who play {known[0]} also play this"
     related = [a for a in models.artist_rank(known, 50) if a in models.artist_top]
+    because = {a: REASON_BECAUSE.format(name=models.top_seed_artist(known, a)) for a in related}
     picks: list[tuple[str, str]] = []
     seen: set[str] = set()
 
@@ -91,12 +94,12 @@ def _fallback_picks(known: list[str], models, k: int) -> list[tuple[str, str]]:
     for depth in range(max(len(models.artist_top[a]) for a in related) if related else 0):
         for a in related:
             if depth < len(models.artist_top[a]):
-                add(models.artist_top[a][depth], reason)
+                add(models.artist_top[a][depth], because[a])
     for depth in range(max((len(models.artist_top.get(a, [])) for a in known), default=0)):
         for a in known:
             top = models.artist_top.get(a, [])
             if depth < len(top):
-                add(top[depth], reason)
+                add(top[depth], REASON_MORE.format(name=a))
     picks = picks[:k]
     if len(picks) < k:
         for t in models.popular(seen, k - len(picks)):
@@ -122,10 +125,8 @@ def build_list(matched: list[str], seed_artists: list[str], models, teams: tuple
             name = teams[i]
             if track not in own[i]:
                 reason = REASON_POPULAR
-            elif name == "als":
-                reason = REASON_ALS
             else:
-                reason = f"Often played with {_title(models.top_seed(matched, track))}"
+                reason = REASON_BECAUSE.format(name=_title(models.top_seed(matched, track, name)))
             slots_in.append((track, name, t, first, reason))
     else:
         known = [a for a in seed_artists if models.knows_artist(a)]
