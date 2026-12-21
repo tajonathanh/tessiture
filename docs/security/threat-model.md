@@ -60,9 +60,9 @@ overwrites are trusted), app to database (credential), build to GitHub (code and
 | Rate limiter | **D**oS / **S**poofing | Fresh X-Forwarded-For per request gets a fresh budget | Key on CF-Connecting-IP | **fixed 2026-10-27**: live probe showed the limiter never fired |
 | /api/import | **D**oS | Huge upload, zip bomb, slow Deezer | 1 MB cap before parsing, 2000 lines, 200 seeds, 10 s timeout, text formats only | done |
 | /api/import → Deezer | SSRF | Make the server fetch an internal URL | Only the numeric playlist id is used; host is fixed; `next` must stay on api.deezer.com; redirects not followed | **redirects fixed 2026-10-27** |
-| Build → GitHub | **T**ampering | Push a new model zip with a matching manifest | Zip sha256 pinned in render.yaml, URL pinned to a commit | **fixed 2026-10-27** (needs dashboard change) |
+| Build → GitHub | **T**ampering | Push a new model zip with a matching manifest | Zip sha256 pinned in render.yaml, URL pinned to a commit | **fixed 2026-10-27**, dashboard updated 2026-12-22 |
 | Build → PyPI | **T**ampering | Malicious or vulnerable dependency | `uv sync --frozen` (hashes in uv.lock), pip-audit in CI, Dependabot | CI added |
-| API → Neon | **E**levation | A bug or injection runs DDL or reads other DBs | SQLAlchemy Core only (no string SQL from input); **app role is `neondb_owner` today** | **open: needs the app role** |
+| API → Neon | **E**levation | A bug or injection runs DDL or reads other DBs | SQLAlchemy Core only (no string SQL from input); the app connects as `tessiture_rw`, a least-privilege role ([neon-app-role.sql](neon-app-role.sql)) | **done, confirmed by the operator 2026-12-22** |
 | Database | **I**nformation disclosure | Leak of research data | No IPs, no names, EU region, 12-month purge, delete-my-data | done; breach runbook added |
 | Logs | **R**epudiation / **I** | Logs leak IPs, or nothing shows an attack | No access log; errors only. Detection is rate-limit 429s and the report's checks | accepted, see A09 note |
 | Study | **T**ampering (Sybil) | A script makes fresh cookies, re-consents, saves only one team's cards (the public zip tells it which) | Pre-registered bot rule, **plus** one-sided sensitivity check and fragility count in the report | **added 2026-10-27** |
@@ -83,11 +83,8 @@ overwrites are trusted), app to database (credential), build to GitHub (code and
 
 See the status column. Open items, ranked:
 
-1. Switch the app to a least-privilege Neon role ([neon-app-role.sql](neon-app-role.sql)). Operator approval needed.
-2. Update the Render dashboard build command and env (`ARTIFACTS_SHA256`, commit-pinned `ARTIFACTS_URL`) **before**
-   merging, or the build fails closed and the old deploy keeps running.
-3. Confirm 2FA on GitHub, Render, Neon; GitHub token scopes.
-4. After deploy, run `scripts/probe_live.sh` to prove the rate limiter, HSTS and the cookie live.
+1. Confirm 2FA on GitHub, Render, Neon; GitHub token scopes.
+2. After deploy, run `scripts/probe_live.sh` to prove the rate limiter, HSTS and the cookie live.
 
 ## 4. Did we do a good job
 
