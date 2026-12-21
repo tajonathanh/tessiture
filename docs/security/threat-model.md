@@ -57,7 +57,7 @@ overwrites are trusted), app to database (credential), build to GitHub (code and
 |---|---|---|---|---|
 | Browser → API | **S**poofing | Forge another user's `uid` | uuid4 (122 random bits), HttpOnly, `__Host-` prefix, SameSite=Lax | done |
 | Browser → API | **T**ampering | Cross-site form posts consent or deletes data | Sec-Fetch-Site and Origin checks, JSON-only bodies | done (tests) |
-| Rate limiter | **D**oS / **S**poofing | Fresh X-Forwarded-For per request gets a fresh budget | Key on CF-Connecting-IP | **fixed 2026-10-27**: live probe showed the limiter never fired |
+| Rate limiter | **D**oS / **S**poofing | Fresh X-Forwarded-For per request gets a fresh budget | Key on CF-Connecting-IP | **fixed 2026-10-27** (live probe had shown the limiter never fired), **confirmed live 2026-12-22**: 429 after 60 calls |
 | /api/import | **D**oS | Huge upload, zip bomb, slow Deezer | 1 MB cap before parsing, 2000 lines, 200 seeds, 10 s timeout, text formats only | done |
 | /api/import → Deezer | SSRF | Make the server fetch an internal URL | Only the numeric playlist id is used; host is fixed; `next` must stay on api.deezer.com; redirects not followed | **redirects fixed 2026-10-27** |
 | Build → GitHub | **T**ampering | Push a new model zip with a matching manifest | Zip sha256 pinned in render.yaml, URL pinned to a commit | **fixed 2026-10-27**, dashboard updated 2026-12-22 |
@@ -84,7 +84,8 @@ overwrites are trusted), app to database (credential), build to GitHub (code and
 See the status column. Open items, ranked:
 
 1. Confirm 2FA on GitHub, Render, Neon; GitHub token scopes.
-2. After deploy, run `scripts/probe_live.sh` to prove the rate limiter, HSTS and the cookie live.
+2. Check the `__Host-uid` cookie on the live site. `scripts/probe_live.sh` does not cover it: it never consents, so
+   no cookie is set. The rate limiter and HSTS passed the probe on 2026-12-22.
 
 ## 4. Did we do a good job
 

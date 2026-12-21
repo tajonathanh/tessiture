@@ -23,7 +23,7 @@ Status: **met** (evidence given), **gap** (open, with the plan), **n/a** (why).
 | 3.2.1 | No rendering in the wrong context | met | API answers JSON with `nosniff`; pages are static files |
 | 3.2.2 | Text rendered as text | met | `app.js` builds cards with `textContent`; CSP has no `unsafe-inline` (`test_csp_header_on_pages_and_api`) |
 | 3.3.1 | Cookie Secure + `__Host-`/`__Secure-` prefix | **met 2026-10-27** | `__Host-uid` in production (`test_production_cookie_uses_host_prefix`); was `uid` |
-| 3.4.1 | HSTS on all responses, max-age >= 1 year | **met 2026-10-27** | `test_hsts_only_in_production`; the live app had none. Verify live with `scripts/probe_live.sh` |
+| 3.4.1 | HSTS on all responses, max-age >= 1 year | **met 2026-10-27** | `test_hsts_only_in_production`; the live app had none. Seen live on `/api/status` 2026-12-22 (`scripts/probe_live.sh`) |
 | 3.4.2 | CORS origin fixed | met | No CORS middleware: no `Access-Control-Allow-Origin` at all |
 | 3.5.1 | Cross-origin requests to sensitive functions blocked without preflight | met | `_forgery_reason`: Sec-Fetch-Site, Origin, JSON-only bodies (`test_cross_site_*`) |
 | 3.5.3 | State changes not on GET | met | Consent, import, recommend, events, survey are POST; delete is DELETE |
@@ -49,7 +49,7 @@ Status: **met** (evidence given), **gap** (open, with the plan), **n/a** (why).
 |---|---|---|---|
 | 2.4.1 | Anti-automation | **met 2026-10-27** | Per-route limits; were ineffective in production (62 calls, no 429), now keyed on CF-Connecting-IP. Sybil risk is handled statistically (threat model) |
 | 3.4.3 to 3.4.6 | CSP, nosniff, Referrer-Policy, frame-ancestors | met | `_HEADERS` on every response (live headers checked 2026-10-27) |
-| 4.1.3, 15.3.4 | Proxy headers can't be forged by the client | **met in code, verify live** | `_client_ip` trusts only CF-Connecting-IP, which Cloudflare overwrites; `probe_live.sh` checks a forged one stays limited |
+| 4.1.3, 15.3.4 | Proxy headers can't be forged by the client | **met 2026-12-22** | `_client_ip` trusts only CF-Connecting-IP. Live (`probe_live.sh`): Cloudflare refuses a request that forges it (403), and a forged X-Forwarded-For stays limited (429) |
 | 5.2.3 | Archive size limits | met | The only archive is the build-time model zip, now pinned by hash (trusted input) |
 | 7.3.1, 7.3.2 | Inactivity and absolute lifetime | met (documented decision) | Not an authenticated session: a consent pseudonym. Cookie 400 days; server deletes users inactive 12 months (`RETENTION_DAYS`) |
 | 12.3.1, 12.3.2 | TLS to backends, certs validated | met | DATABASE_URL carries `sslmode=require`; `requests` verifies certificates by default |
