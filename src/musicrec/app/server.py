@@ -10,7 +10,6 @@ import json
 import logging
 import os
 import random
-import re
 import secrets
 import time
 import uuid
@@ -25,7 +24,6 @@ from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from starlette.datastructures import UploadFile
 
 from musicrec.app.artifacts import Models
@@ -34,7 +32,7 @@ from musicrec.app.importers import (MAX_BYTES, MAX_SEEDS, ImportFormatError, dee
 from musicrec.app.lists import BANNER_POPULAR, build_list
 from musicrec.app.matching import Matcher, artist_of, track_key_v2
 from musicrec.app.ratelimit import RateLimiter
-from musicrec.app.store import Store
+from musicrec.app.store import BAD_CHARS as _BAD_CHARS, Store
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "uid"  # local http dev; production (https) uses HOST_COOKIE
@@ -56,8 +54,6 @@ TOO_MANY = "Too many requests. Please wait a minute and try again."
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://*.mzstatic.com data:; "
        "media-src https://*.apple.com https://*.itunes.apple.com; connect-src 'self' https://itunes.apple.com; "
        "frame-ancestors 'none'")
-# NUL and lone UTF-16 surrogates (JSON "\ud800" escapes) can't be stored as text by Postgres
-_BAD_CHARS = re.compile("[\x00\ud800-\udfff]")
 _HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
             "Content-Security-Policy": CSP}
 
@@ -108,24 +104,6 @@ class Settings:
             if not str(kw[name]).strip():
                 raise ValueError(f"{name.upper()} is empty: set it in the environment")
         return cls(**kw)
-
-
-class _Event(BaseModel):
-    """One logged event. Anything that fails here is dropped on its own; the rest of the batch is kept."""
-    model_config = ConfigDict(strict=True, extra="ignore")
-    event_id: str = Field(min_length=1, max_length=64)
-    list_id: str = Field(min_length=1, max_length=64)
-    type: str = Field(min_length=1, max_length=32)
-    position: int | None = None
-    value: float | int | None = None
-    client_ts: str | None = Field(default=None, max_length=40)
-
-    @field_validator("event_id", "list_id", "type", "client_ts")
-    @classmethod
-    def _no_nul(cls, v):
-        if v is not None and _BAD_CHARS.search(v):
-            raise ValueError("NUL character or lone surrogate")
-        return v
 
 
 def _err(status: int, error: str, **extra) -> JSONResponse:
@@ -428,14 +406,8 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
         items = data.get("events") if isinstance(data, dict) else None
         if not isinstance(items, list):
             return Response(status_code=204)
-        good = []
-        for item in items[:MAX_EVENTS]:
-            try:
-                good.append(_Event.model_validate(item).model_dump())
-            except ValidationError:
-                continue
-        if good:
-            await run_in_threadpool(store.save_events, uid, good)
+        if items:  # malformed events are dropped one by one in store.save_events, never the whole batch
+            await run_in_threadpool(store.save_events, uid, items[:MAX_EVENTS])
         return Response(status_code=204)
 
     @app.post("/api/survey", status_code=204)
