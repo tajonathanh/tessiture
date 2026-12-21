@@ -8,3 +8,9 @@ results/*/
 .neon
 node_modules/
 notes/
+
+# Secrets and local files, never to be committed
+*.pem
+*.key
+.claude/
+docs/security/breaches/
