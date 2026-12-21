@@ -6,7 +6,7 @@ import json
 import math
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import polars as pl
 import sqlalchemy as sa
@@ -143,8 +143,13 @@ class Store:
         return uid
 
     def touch(self, user_id: str) -> None:
+        """Stamps activity at most once a day: it only feeds the 12-month purge, and every API call (events
+        every 5 s) lands here, so a stamp younger than a day matches no row and nothing is written."""
+        now = _now()
         with self.engine.begin() as c:
-            c.execute(users.update().where(users.c.user_id == user_id).values(last_active_at=_now()))
+            c.execute(users.update().where(users.c.user_id == user_id,
+                                           users.c.last_active_at < now - timedelta(days=1))
+                      .values(last_active_at=now))
 
     def consent_version_of(self, user_id: str) -> str | None:
         """The notice version this user agreed to, or None if the user doesn't exist."""

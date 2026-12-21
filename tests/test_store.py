@@ -118,6 +118,18 @@ def test_touch_updates_last_active(store):
     assert store.purge_inactive(datetime.now(timezone.utc) - timedelta(days=365)) == 0
 
 
+def test_touch_writes_at_most_once_a_day(store):
+    # events arrive every 5 s; last_active_at only feeds the 12-month purge, so a daily stamp is enough
+    u = store.create_user("invited", "v1")
+    _age(store, u, 0.5)
+    before = store.export_tables()["users"]["last_active_at"][0]
+    store.touch(u)
+    assert store.export_tables()["users"]["last_active_at"][0] == before
+    _age(store, u, 2)
+    store.touch(u)
+    assert store.export_tables()["users"]["last_active_at"][0] > before
+
+
 def test_db_size_none_on_sqlite(store):
     assert store.db_size_bytes() is None
 
