@@ -4,6 +4,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable
+from functools import lru_cache
 from difflib import SequenceMatcher
 
 from musicrec.data.listenbrainz import track_key
@@ -43,7 +44,10 @@ class Matcher:
         for k in sorted(self._keys):
             self._titles[artist_of(k)].append(k.split("\t", 1)[1])
 
-    def match(self, artist: str | None, title: str | None) -> str | None:
+        # import and recommend look up the same songs; the catalogue never changes while the app runs
+        self.match = lru_cache(maxsize=50_000)(self._match)
+
+    def _match(self, artist: str | None, title: str | None) -> str | None:
         key = track_key_v2(artist, title)
         if key is None:
             return None
@@ -51,9 +55,15 @@ class Matcher:
             return key
         a, t = key.split("\t", 1)
         best, best_ratio = None, -1.0
-        for cand in self._titles.get(a, ()):
-            r = SequenceMatcher(None, t, cand).ratio()
-            if r > best_ratio or (r == best_ratio and cand < best):
+        sm = SequenceMatcher(None, b=t)  # b is indexed once; same picks as a[t]/b[cand] on 3000 real titles
+        for cand in self._titles.get(a, ()):  # sorted, so on a tie the first (smallest) title stays
+            sm.set_seq1(cand)
+            # real_quick_ratio and quick_ratio are cheap upper bounds of ratio: skip titles that can't win
+            floor = max(FUZZY_THRESHOLD, best_ratio)
+            if sm.real_quick_ratio() < floor or sm.quick_ratio() < floor:
+                continue
+            r = sm.ratio()
+            if r > best_ratio:
                 best, best_ratio = cand, r
         return f"{a}\t{best}" if best is not None and best_ratio >= FUZZY_THRESHOLD else None
 

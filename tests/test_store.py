@@ -48,7 +48,7 @@ def test_schema_matches_spec_columns(store):
 def test_list_and_slots_saved(store):
     u, lid = mk_list(store)
     t = store.export_tables()
-    assert store.user_exists(u) and not store.user_exists("nope")
+    assert store.consent_version_of(u) is not None and store.consent_version_of("nope") is None
     assert t["lists"].height == 1 and t["slots"].height == 3
     assert t["lists"]["path"][0] == "model" and t["users"]["cohort"][0] == "public"
 
@@ -212,3 +212,9 @@ def test_postgres_engine_disables_prepared_statements():
     from musicrec.app.store import _engine_kwargs
     assert _engine_kwargs("postgresql+psycopg://u:p@h/db")["connect_args"] == {"prepare_threshold": None}
     assert "connect_args" not in _engine_kwargs("sqlite:///x.db")
+
+
+def test_event_ids_and_text_fields_checked_in_store(store):
+    u, lid = mk_list(store)
+    bad = [ev("x" * 65, lid), ev("e\x00", lid), ev("e\ud800", lid), {**ev("ts", lid), "client_ts": "t" * 41}]
+    assert store.save_events(u, [ev("ok", lid)] + bad) == 1

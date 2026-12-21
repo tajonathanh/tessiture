@@ -184,3 +184,9 @@ def test_line_mode_first_line_with_comma_not_dropped():
     pairs, skipped = parse_playlist_detailed("Radiohead - Creep, live\nBjörk - Hyperballad".encode())
     assert pairs == [("Radiohead", "Creep, live"), ("Björk", "Hyperballad")]
     assert skipped == []
+
+
+def test_fetch_deezer_asks_for_big_pages(fake_http):
+    # Deezer sends 25 tracks per page by default: 80 calls for a 2000-track playlist
+    fetch_deezer(1, http=fake_http)
+    assert fake_http.urls[0] == "https://api.deezer.com/playlist/1/tracks?limit=1000"

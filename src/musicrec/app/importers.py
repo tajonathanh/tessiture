@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import csv
-import io
 import re
 
 import requests
@@ -109,7 +108,7 @@ def deezer_playlist_id(url: str) -> int:
 
 
 def fetch_deezer(playlist_id: int, http=requests) -> list[tuple[str, str]]:
-    url = f"https://api.deezer.com/playlist/{playlist_id}/tracks"
+    url = f"https://api.deezer.com/playlist/{playlist_id}/tracks?limit=1000"  # default page: 25 tracks
     unreadable = "Can't read this playlist — is it public?"
     out: list[tuple[str, str]] = []
     while url and len(out) < MAX_LINES:
