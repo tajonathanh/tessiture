@@ -60,7 +60,7 @@ uv run musicrec evaluate --split test --sample 5000 --als-factors 256 --als-alph
 Run the web app with the published model artefacts and a local SQLite database:
 
 ```bash
-uv run musicrec fetch-artifacts https://github.com/tajonathanh/tessiture-models/raw/0a36f6bda7257dcdf380f0b995adf6e3ba6a28e6/models-v1.zip artifacts --sha256 82a465027c75f035fac8083c56e4eb3bbdacc737658907fc66202de8d510ec63
+uv run musicrec fetch-artifacts https://github.com/tajonathanh/tessiture-models/raw/f7d12ccc352745d29102cbdb09ede0f4b6cfa8ad/models-v1.zip artifacts --sha256 82a465027c75f035fac8083c56e4eb3bbdacc737658907fc66202de8d510ec63
 uv run musicrec serve --artifacts artifacts --db sqlite:///app.db
 ```
 

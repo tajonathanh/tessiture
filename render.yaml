@@ -14,7 +14,7 @@ services:
       - key: DATABASE_URL        # Neon pooled URL — set in the Render dashboard, never committed
         sync: false
       - key: ARTIFACTS_URL       # public; pinned to a commit, not a branch, so a later push can't swap it
-        value: https://github.com/tajonathanh/tessiture-models/raw/0a36f6bda7257dcdf380f0b995adf6e3ba6a28e6/models-v1.zip
+        value: https://github.com/tajonathanh/tessiture-models/raw/f7d12ccc352745d29102cbdb09ede0f4b6cfa8ad/models-v1.zip
       - key: ARTIFACTS_SHA256    # the zip's own hash; the manifest inside it only catches corruption
         value: 82a465027c75f035fac8083c56e4eb3bbdacc737658907fc66202de8d510ec63
       - key: ARTIFACTS_DIR
