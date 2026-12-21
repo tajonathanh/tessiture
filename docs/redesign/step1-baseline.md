@@ -6,7 +6,7 @@ tags: [project, music, recommender-systems, redesign, baseline]
 
 # Redesign step 1: baseline (before the think-aloud)
 
-Material: `~/musicrec-data\redesign-baseline\` (picks JSON and scripts; the 34 screenshots were deleted on 2026-10-28, and `shots.py` retakes them from the same picks). Seeds: 3 real
+Material: `$MUSICREC_DATA/redesign-baseline/` (local, not in the repo) (picks JSON and scripts; the 34 screenshots were deleted on 2026-10-28, and `shots.py` retakes them from the same picks). Seeds: 3 real
 ListenBrainz test sessions (seeded sample), 1 French-rap list, 1 invented list. Live page and live iTunes; `/api/recommend`
 answered with the **study-phase** list (cooc vs als, built locally from the same artefacts) because the live app runs
 the A/A phase and has never shown an ALS card.

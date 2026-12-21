@@ -1,7 +1,7 @@
 [project]
 name = "musicrec"
 version = "0.1.0"
-description = "Add your description here"
+description = "Playlist-continuation music recommender trained on ListenBrainz data, with a web app and an online A/B study"
 readme = "README.md"
 authors = [
     { name = "tajonathanh", email = "131923007+tajonathanh@users.noreply.github.com" }
