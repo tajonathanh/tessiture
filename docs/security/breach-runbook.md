@@ -36,7 +36,6 @@ notified or not, is written down (art. 33(5)).
 
 - If any risk to people: notify the CNIL (notifications.cnil.fr, "Notifier une violation de données
   personnelles"). Partial information is allowed, completed later.
-- Tell the CPE Lyon DPO.
 - If the risk is high: a notice on the app's front page. There are no e-mail addresses to write to.
 
 ## After
