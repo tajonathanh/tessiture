@@ -17,7 +17,7 @@ Status: **met** (evidence given), **gap** (open, with the plan), **n/a** (why).
 | ID | Requirement (short) | Status | Evidence |
 |---|---|---|---|
 | 2.1.1 | Input rules documented | met | `importers.py` (formats, MAX_BYTES, MAX_LINES, MAX_SEEDS), `server.py` caps (UPLOAD_CAP, JSON_CAP, SURVEY_CAP, MAX_FIELD, MAX_EVENTS) |
-| 2.2.1 | Positive input validation | met | Pydantic `_Event`, storefront `[a-z]{2}`, `_valid_uuid`, Deezer URL regex; tests in `test_server.py`, `test_importers.py` |
+| 2.2.1 | Positive input validation | met | `_clean_event` in `store.py`, storefront `[a-z]{2}`, `_valid_uuid`, Deezer URL regex; tests in `test_server.py`, `test_importers.py` |
 | 2.2.2 | Validation server-side | met | All checks in `server.py`; the page's checks are UX only |
 | 2.3.1 | Business flow order | met | Nothing is stored without a valid consent cookie for the current notice version (middleware) |
 | 3.2.1 | No rendering in the wrong context | met | API answers JSON with `nosniff`; pages are static files |
@@ -38,7 +38,7 @@ Status: **met** (evidence given), **gap** (open, with the plan), **n/a** (why).
 | 12.1.1, 12.2.1, 12.2.2 | TLS 1.2+, no fallback, public certs | met | Render/Cloudflare edge; http 301 to https (probe 2026-10-27) |
 | 13.4.1 | No .git exposed | met | Only `/`, `/privacy`, `/static/*`, `/api/*` are routed |
 | 14.2.1 | No sensitive data in URLs | met | The id is a cookie; payloads are bodies |
-| 14.3.1 | Client data cleared on termination | met | `app.js` removes its consent, queue and saved-songs keys after a successful delete (line ~734) |
+| 14.3.1 | Client data cleared on termination | met | `app.js` removes its consent, queue and saved-songs keys after a successful delete (`deleteMyData`) |
 | 15.1.1 | Remediation time frames documented | **met 2026-10-27** | Policy below |
 | 15.2.1 | Components within those time frames | met | pip-audit 2026-10-27: no known vulnerabilities; CI re-checks every push |
 | 15.3.1 | Only required fields returned | met | Responses never include the team that placed a card |
@@ -47,8 +47,8 @@ Status: **met** (evidence given), **gap** (open, with the plan), **n/a** (why).
 
 | ID | Requirement (short) | Status | Evidence |
 |---|---|---|---|
-| 2.4.1 | Anti-automation | **met 2026-10-27** | Per-route limits; were ineffective in production (62 calls, no 429), now keyed on CF-Connecting-IP. Sybil risk is handled statistically (threat model) |
-| 3.4.3 to 3.4.6 | CSP, nosniff, Referrer-Policy, frame-ancestors | met | `_HEADERS` on every response (live headers checked 2026-10-27) |
+| 2.4.1 | Anti-automation | **met 2026-10-27** | Per-route limits; were ineffective in production (62 calls, no 429), now keyed on CF-Connecting-IP (IPv6 by /64 since 2026-12-22). Sybil risk is handled statistically (threat model) |
+| 3.4.3 to 3.4.6 | CSP, nosniff, Referrer-Policy, frame-ancestors | met | `_HEADERS` on every response (live headers checked 2026-10-27). `object-src`, `base-uri` and `form-action` added 2026-12-22 (`test_csp_header_on_pages_and_api`) |
 | 4.1.3, 15.3.4 | Proxy headers can't be forged by the client | **met 2026-12-22** | `_client_ip` trusts only CF-Connecting-IP. Live (`probe_live.sh`): Cloudflare refuses a request that forges it (403), and a forged X-Forwarded-For stays limited (429) |
 | 5.2.3 | Archive size limits | met | The only archive is the build-time model zip, now pinned by hash (trusted input) |
 | 7.3.1, 7.3.2 | Inactivity and absolute lifetime | met (documented decision) | Not an authenticated session: a consent pseudonym. Cookie 400 days; server deletes users inactive 12 months (`RETENTION_DAYS`) |
@@ -61,7 +61,7 @@ Status: **met** (evidence given), **gap** (open, with the plan), **n/a** (why).
 | 15.1.2 | Component inventory | met | `uv.lock` (hashed, frozen at build); Dependabot |
 | 15.1.3, 15.2.2 | Expensive functions identified and guarded | met | Import (parse + match) and recommend: size caps and the tightest rate limits |
 | 15.3.2 | Outbound calls don't follow redirects | **met 2026-10-27** | `fetch_deezer(..., allow_redirects=False)` (`test_deezer_redirects_are_not_followed`) |
-| 15.3.3 | No mass assignment | met | Explicit fields only (`_Event`, `_text`) |
+| 15.3.3 | No mass assignment | met | Explicit fields only (`_clean_event`, `_text`) |
 | 16.1.1 | Logging inventory | met | Below |
 
 ## Policies the standard asks to write down

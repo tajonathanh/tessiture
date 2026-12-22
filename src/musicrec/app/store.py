@@ -1,6 +1,7 @@
 """Event store: SQLAlchemy Core on SQLite (local, tests) or Postgres (Neon). No IP address is ever stored.
 
-All timestamps are naive UTC. `client_ts` is stored as the client sent it, as text (ISO string or epoch)."""
+All timestamps are naive UTC. `client_ts` is stored as the client sent it, as text (ISO string or epoch), or
+null when it does not look like a time."""
 
 import json
 import math
@@ -16,6 +17,9 @@ from musicrec.app.lists import BuiltList
 
 # NUL and lone UTF-16 surrogates (JSON "\ud800" escapes) can't be stored as text by Postgres
 BAD_CHARS = re.compile("[\x00\ud800-\udfff]")
+# the page sends UUIDs and ISO times; anything looser would let a client put a spreadsheet formula in events.csv
+_EVENT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+_CLIENT_TS = re.compile(r"[0-9][0-9A-Za-z:.+ -]*")
 EVENT_TYPES = {"impression", "play", "play_progress", "save", "unsave", "skip", "open_apple", "no_preview"}
 
 md = sa.MetaData()
@@ -88,9 +92,7 @@ def _clean_event(e, own: set, user_id: str, now: datetime) -> dict | None:
     if not isinstance(e, dict):
         return None
     eid, typ, lid, pos = e.get("event_id"), e.get("type"), e.get("list_id"), e.get("position")
-    if not (isinstance(eid, str) and 0 < len(eid) <= 64 and isinstance(typ, str) and isinstance(lid, str)):
-        return None
-    if BAD_CHARS.search(eid):
+    if not (isinstance(eid, str) and _EVENT_ID.fullmatch(eid) and isinstance(typ, str) and isinstance(lid, str)):
         return None
     if typ not in EVENT_TYPES or lid not in own:
         return None
@@ -111,6 +113,8 @@ def _clean_event(e, own: set, user_id: str, now: datetime) -> dict | None:
         return None
     if isinstance(ts, str) and (len(ts) > 40 or BAD_CHARS.search(ts)):
         return None
+    if isinstance(ts, str) and not _CLIENT_TS.fullmatch(ts):
+        ts = None  # not a time: keep the event, the report then uses server_ts
     return {"event_id": eid, "list_id": lid, "position": pos, "user_id": user_id, "type": typ, "value": val,
             "client_ts": None if ts is None else str(ts), "server_ts": now}
 

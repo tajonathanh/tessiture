@@ -279,6 +279,18 @@ def test_cloudflare_client_ip_keys_the_budget(store):
     assert c.post("/api/recommend", json={"songs": SONGS}, headers=h).status_code == 200
 
 
+def test_ipv6_clients_are_limited_by_their_64_network(store):
+    # one subscriber gets a whole /64: a key per address would hand out a fresh budget for each of them
+    c = make_client(store)
+    post = lambda ip: c.post("/api/recommend", json={"songs": SONGS}, headers={"cf-connecting-ip": ip}).status_code
+    assert [post(f"2001:db8:0:1::{i:x}") for i in range(20)] == [200] * 20
+    assert post("2001:db8:0:1:ffff::1") == 429
+    assert post("2001:db8:0:2::1") == 200
+    # IPv4 written as IPv6 stays one key per IPv4 address
+    assert [post("::ffff:192.0.2.1") for _ in range(20)] == [200] * 20
+    assert post("192.0.2.1") == 429 and post("::ffff:192.0.2.2") == 200
+
+
 def test_rate_limiter_sliding_window():
     rl = RateLimiter({"r": 2})
     assert rl.allow("k", "r", 0.0) and rl.allow("k", "r", 1.0)
@@ -527,6 +539,29 @@ def test_cli_serve(monkeypatch, tmp_path):
     assert TestClient(seen["app"]).post("/api/recommend", json={"songs": SONGS}).status_code == 200
 
 
+def _served(monkeypatch, tmp_path, *args):
+    """The app `musicrec serve` starts with no OPERATOR_NAME / CONTACT_EMAIL, as in the README."""
+    import uvicorn
+
+    seen = {}
+    for k in REQUIRED_ENV:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(server, "Models", type("M", (), {"load": staticmethod(lambda d: FakeModels())}))
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(app=app, **kw))
+    cli.main(["serve", "--artifacts", str(tmp_path), "--db", f"sqlite:///{tmp_path / 'x.db'}", *args])
+    return seen["app"]
+
+
+def test_cli_serve_works_locally_as_the_readme_says(monkeypatch, tmp_path):
+    r = TestClient(_served(monkeypatch, tmp_path)).get("/api/status")
+    assert r.status_code == 200 and "strict-transport-security" not in r.headers  # plain http
+
+
+def test_cli_serve_on_a_public_address_keeps_the_production_rules(monkeypatch, tmp_path):
+    with pytest.raises(SystemExit, match="OPERATOR_NAME"):
+        _served(monkeypatch, tmp_path, "--host", "0.0.0.0")
+
+
 # --- cookie lookup only on /api/ ------------------------------------------------------------
 
 class SpyStore(Store):
@@ -614,6 +649,8 @@ def test_csp_header_on_pages_and_api(client):
         assert "default-src 'self'" in csp and "script-src 'self'" in csp and "frame-ancestors 'none'" in csp
         assert "connect-src 'self' https://itunes.apple.com" in csp
         assert "unsafe-inline" not in csp
+        # ASVS v5.0.0-3.4.3; base-uri and form-action do not fall back to default-src
+        assert "object-src 'none'" in csp and "base-uri 'none'" in csp and "form-action 'self'" in csp
 
 
 def test_production_cookie_uses_host_prefix(store):
@@ -632,7 +669,9 @@ def test_production_cookie_uses_host_prefix(store):
 def test_hsts_only_in_production(store):
     # ASVS v5.0.0-3.4.1; the live app had none on 2026-10-27
     prod = make_client(store, secure_cookie=True)
-    for r in (prod.get("/"), prod.get("/api/status")):
+    refused = prod.post("/api/decline", json={}, headers={"sec-fetch-site": "cross-site"})
+    assert refused.status_code == 403
+    for r in (prod.get("/"), prod.get("/api/status"), refused):
         assert r.headers["strict-transport-security"] == "max-age=31536000"
     assert "strict-transport-security" not in make_client(store).get("/").headers  # local http dev
 
@@ -696,7 +735,7 @@ def test_decline_withdraws_consent_but_keeps_cookie(client, store):
 
 
 def test_delete_after_decline_removes_everything(client, store):
-    uid = consent(client)
+    consent(client)
     _log_one_event(client, recommend(client).json()["list_id"])
     assert len(rows(store, "events")) == 1
     client.post("/api/decline", json={})
@@ -863,3 +902,19 @@ def test_page_and_static_files_revalidate_after_a_deploy(client):
     for path in ("/", "/static/app.js", "/static/app.css", "/static/index.html"):
         r = client.get(path)
         assert r.status_code == 200 and r.headers.get("cache-control") == "no-cache", path
+
+
+def test_fonts_are_cached_for_good(client):
+    r = client.get("/static/fonts/nunito-sans-latin-wght.woff2")
+    assert r.status_code == 200 and "immutable" in r.headers["cache-control"]
+    assert "immutable" not in client.get("/static/fonts/missing.woff2").headers.get("cache-control", "")
+
+
+@pytest.mark.parametrize("data", [b"\xff\xfea", b"artist\ttitle\n" + b"a" * 200_000 + b"\tx"])
+def test_unreadable_files_are_a_400_not_a_500(client, data):
+    assert client.post("/api/import", files={"file": ("p.txt", data, "text/plain")}).status_code == 400
+
+
+def test_absurd_deezer_link_is_a_400_not_a_500(client):
+    url = "https://www.deezer.com/playlist/" + "9" * 5000
+    assert client.post("/api/import", data={"deezer_url": url}).status_code == 400
