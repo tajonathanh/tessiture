@@ -1,6 +1,8 @@
-# Tessiture
+# which one?
 
 A music recommender that continues a playlist. Paste or import a playlist from any service and get 20 tracks to try next, with previews and a link to open each one in Apple Music.
+
+The repository and the URL keep the project's first name, Tessiture.
 
 Live demo: https://tessiture-khns.onrender.com (it runs on Render's free tier, so the first load can take about 30 s while the instance wakes up).
 

@@ -4,7 +4,7 @@ created: 2026-10-27
 tags: [project, music, security]
 ---
 
-# Threat model: Tessiture
+# Threat model: which one? (Tessiture repository)
 
 Method: Shostack's four questions (what are we working on, what can go wrong, what do we do about it, did we do
 a good job), STRIDE per element of the data-flow diagram, and abuse cases. Evidence for each control is in
@@ -90,5 +90,5 @@ See the status column. Open items, ranked:
 ## 4. Did we do a good job
 
 Outside evidence, not our say-so: CI (tests, pip-audit, bandit, semgrep, gitleaks over full history), a ZAP
-baseline run (`zap-baseline` workflow), the live probe, the DPO's review of [dpia.md](dpia.md), and an
+baseline run (`zap-baseline` workflow), the live probe, and an
 invited classmate with one hour and this document as scope.

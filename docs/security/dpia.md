@@ -5,18 +5,18 @@ tags: [project, music, rgpd, security]
 statut: document interne de l'opérateur (relecture externe facultative)
 ---
 
-# AIPD allégée et fiche de registre : Tessiture
+# AIPD allégée et fiche de registre : which one? (dépôt Tessiture)
 
 Brouillon suivant la structure de la méthode PIA de la CNIL (contexte, principes fondamentaux, risques, plan
 d'action). Projet personnel : l'opérateur est seul responsable de traitement, aucune relecture n'est obligatoire. Une
-relecture par un enseignant ou le DPO de l'école reste possible à titre de conseil. Rien n'est collecté aujourd'hui (mode aperçu).
+relecture externe reste possible à titre de conseil. Rien n'est collecté aujourd'hui (mode aperçu).
 
 ## 1. Fiche de registre (art. 30)
 
 | Rubrique | Contenu |
 |---|---|
 | Traitement | Étude comparative de deux méthodes de recommandation musicale (application web publique) |
-| Responsable | L'étudiant opérateur (« Tessiture (a student project) »), contact publié dans la notice à l'ouverture |
+| Responsable | L'étudiant opérateur (« which one? (a student project) »), contact publié dans la notice à l'ouverture |
 | Finalité | Mesurer laquelle des deux méthodes produit des listes que les gens sauvegardent le plus (protocole pré-enregistré, `docs/preregistration.md`) |
 | Base légale | Consentement, art. 6(1)(a). L'application marche sans consentement (« Use without logging ») |
 | Personnes | Visiteurs volontaires de l'application, recrutés publiquement |
@@ -43,7 +43,7 @@ Critères du CEPD (lignes directrices WP248), deux ou plus rendent l'AIPD en pri
 | Blocage d'un droit ou service | Non (l'app marche sans consentement) |
 
 Conclusion provisoire : au plus un critère et demi, donc probablement pas obligatoire. Cette version allégée est
-faite par prudence et parce qu'il s'agit de recherche. **Au DPO de confirmer.**
+faite par prudence et parce qu'il s'agit de recherche. C'est l'appréciation de l'opérateur, seul responsable de traitement.
 
 ## 3. Principes fondamentaux
 
@@ -72,5 +72,5 @@ faite par prudence et parce qu'il s'agit de recherche. **Au DPO de confirmer.**
 | 2 | Nommer Cloudflare dans la notice, comme réseau d'entrée de Render qui voit les adresses IP | opérateur | fait le 2026-10-27 |
 | 3 | Rôle Neon à droits minimaux (`neon-app-role.sql`) | opérateur | fait le 2026-10-27 (`tessiture_rw`) |
 | 4 | 2FA sur GitHub, Render, Neon | opérateur | à confirmer |
-| 5 | Relecture externe (facultative : projet personnel, pas un projet CPE) | opérateur | facultatif |
+| 5 | Relecture externe (facultative : projet personnel) | opérateur | facultatif |
 | 6 | Procédure de violation de données | opérateur | fait : `breach-runbook.md` |
