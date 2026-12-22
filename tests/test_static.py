@@ -219,3 +219,21 @@ def test_fonts_and_images_in_the_stylesheet_are_self_hosted_and_licensed():
     fonts = sorted((static / "fonts").glob("*.woff2"))
     assert len(fonts) == 2
     assert len(list((static / "fonts").glob("OFL-*.txt"))) == len(fonts)  # SIL OFL: licence ships with the font
+
+
+def test_french_privacy_notice_names_the_buttons_as_the_french_page_does():
+    page, ui = _read("privacy.html"), _strings()["fr"]["ui"]
+    french = page[page.index('<article lang="fr"'):]
+    for key in ("consent.agree", "consent.decline", "consent.delete", "saved.btn", "delete.btn"):
+        assert ui[key] in french, key
+    assert "Agree and continue" not in french and "Delete my data" not in french
+
+
+def test_listening_time_is_reported_before_a_new_list_replaces_the_old_one():
+    # the audio "pause" event fires after `playing` and `current` are replaced, so the seconds heard were lost
+    body = _function_body(_read("app.js"), "showPicks")
+    assert body.index("reportProgress()") < body.index("playing = null") < body.index("current = {")
+
+
+def test_leaving_the_picks_screen_stops_the_preview():
+    assert 'if (name !== "picks") audio.pause();' in _function_body(_read("app.js"), "show")

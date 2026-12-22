@@ -133,11 +133,17 @@
     }
     box.hidden = false;
   }
+  // After a row is removed the list is redrawn: keep the keyboard on the next row's button, not on <body>.
+  function focusRow(ul, i, fallbackId) {
+    const btns = ul.querySelectorAll(".icon-btn");
+    (btns[Math.min(i, btns.length - 1)] || $(fallbackId)).focus();
+  }
   function hideError(id) { $(id).hidden = true; $(id).replaceChildren(); }
 
   // ---------- screens ----------
   const SCREENS = ["consent", "import", "check", "picks", "saved", "survey"];
   function show(name) {
+    if (name !== "picks") audio.pause();  // no control on the other screens could stop it
     for (const s of SCREENS) $("screen-" + s).hidden = s !== name;
     $("saved-btn").hidden = name === "consent";
     window.scrollTo(0, 0);
@@ -308,11 +314,11 @@
   $("upload-file").addEventListener("change", () => {
     const file = $("upload-file").files[0];
     if (!file) return;
+    $("upload-file").value = "";  // picking the same file again must fire "change" again
     if (file.size > 1000000) { showError("import-error", t("err.fileTooLarge")); return; }
     const f = new FormData();
     f.append("file", file, file.name);
     postImport(f);
-    $("upload-file").value = "";
   });
   $("deezer-go").addEventListener("click", () => {
     const url = $("deezer-url").value.trim();
@@ -355,7 +361,7 @@
       rm.type = "button";
       rm.setAttribute("aria-label", t("remove", { title: s.title }));
       rm.append(icon("x"));
-      rm.addEventListener("click", () => { picked.splice(i, 1); renderPicked(); });
+      rm.addEventListener("click", () => { picked.splice(i, 1); renderPicked(); focusRow(ul, i, "search-q"); });
       li.append(txt, rm);
       ul.append(li);
     });
@@ -363,6 +369,7 @@
     $("search-go").disabled = picked.length === 0;
   }
   const tr = t;  // the results loop below names each iTunes result `t`
+  let searchNo = 0;
   $("search-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const q = $("search-q").value.trim();
@@ -371,8 +378,10 @@
     setStatus("import-status", t("status.searching"));
     const ul = $("search-results");
     ul.replaceChildren();
+    const mine = ++searchNo;
     try {
       const results = await itunesSearch(q, 8);
+      if (mine !== searchNo) return;  // a newer search is running: its results are the ones to show
       setStatus("import-status", results.length ? "" : t("status.noSongs"));
       for (const t of results) {
         if (!t.trackName || !t.artistName) continue;
@@ -396,6 +405,7 @@
         ul.append(li);
       }
     } catch {
+      if (mine !== searchNo) return;
       setStatus("import-status", "");
       showError("import-error", t("err.itunes"));
     }
@@ -447,7 +457,7 @@
       rm.type = "button";
       rm.setAttribute("aria-label", t("remove", { title: s.title }));
       rm.append(icon("x"));
-      rm.addEventListener("click", () => { songs.splice(i, 1); renderCheck(); });
+      rm.addEventListener("click", () => { songs.splice(i, 1); renderCheck(); focusRow(ul, i, "check-back"); });
       li.append(txt, tag, rm);
       ul.append(li);
     });
@@ -549,9 +559,22 @@
     b.dataset.playing = String(isPlaying);
     b.setAttribute("aria-label", t(isPlaying ? "play.pause" : "play.play", { title: card.dataset.title }));
   }
-  audio.addEventListener("pause", () => { reportProgress(); if (playing) setPlayIcon(playing.card, false); });
+  // Media events arrive late: by then another card may be starting, and its icon must not flip back to "play".
+  audio.addEventListener("pause", () => { reportProgress(); if (playing && audio.paused) setPlayIcon(playing.card, false); });
   audio.addEventListener("ended", () => { reportProgress(); if (playing) setPlayIcon(playing.card, false); });
   audio.addEventListener("playing", () => { if (playing) setPlayIcon(playing.card, true); });
+
+  // Every button says which song it acts on: a screen reader would otherwise read 20 identical "Save" buttons.
+  function labelCard(card) {
+    const title = card.dataset.title;
+    card.querySelector(".save-btn").setAttribute("aria-label", t("save", { title }));
+    card.querySelector(".skip-btn").setAttribute("aria-label", t("skip", { title }));
+    const pb = card.querySelector(".play-btn");
+    pb.setAttribute("aria-label", pb.disabled ? t("play.loading")
+      : t(pb.dataset.playing === "true" ? "play.pause" : "play.play", { title }));
+    const img = card.querySelector(".art");
+    if (img.getAttribute("src")) img.alt = t("cover", { title });
+  }
 
   function play(card, position, m) {
     if (playing && playing.position === position && audio.src === m.previewUrl) {
@@ -583,6 +606,7 @@
         card.querySelector(".card-artist").textContent = m.artistName;
         card.dataset.title = m.trackName;
         card.dataset.artist = m.artistName;
+        labelCard(card);
       }
       if (m.artworkUrl100) {
         const img = card.querySelector(".art");
@@ -683,7 +707,6 @@
     const playBtn = el("button", "play-btn");
     playBtn.type = "button";
     playBtn.disabled = true;
-    playBtn.setAttribute("aria-label", t("play.loading"));
     playBtn.append(icon("play"));
     art.append(ph, img, playBtn);
     const text = el("div", "card-text");
@@ -697,7 +720,6 @@
 
     const saveBtn = el("button", "icon-btn save-btn");
     saveBtn.type = "button";
-    saveBtn.setAttribute("aria-label", t("save"));
     // every card starts unsaved, even a pick saved from an earlier list: otherwise it couldn't earn its team a
     // save in this list. Saving it again only de-duplicates it in the Saved list.
     saveBtn.setAttribute("aria-pressed", "false");
@@ -705,7 +727,6 @@
 
     const skipBtn = el("button", "icon-btn skip-btn");
     skipBtn.type = "button";
-    skipBtn.setAttribute("aria-label", t("skip"));
     skipBtn.setAttribute("aria-pressed", "false");
     skipBtn.append(icon("x"));
 
@@ -735,10 +756,12 @@
 
     actions.append(saveBtn, skipBtn, el("span", "spacer"), noPreview, apple);
     card.append(top, actions);
+    labelCard(card);
     return card;
   }
 
   function showPicks(data) {
+    reportProgress();  // the "pause" event comes too late: `playing` and the list are replaced below
     audio.pause();
     playing = null;
     for (const t of impressionTimers.values()) clearTimeout(t);
@@ -763,7 +786,7 @@
     }
   }
   $("picks-saved").addEventListener("click", () => showSaved());
-  $("picks-new").addEventListener("click", () => { audio.pause(); show("import"); });
+  $("picks-new").addEventListener("click", () => show("import"));
 
   // ---------- saved ----------
   let lastScreen = "import";
@@ -820,7 +843,6 @@
       }
       return;
     }
-    audio.pause();
     for (const k of [K_CONSENT, K_QUEUE, K_SAVED]) store.del(k);
     current = { listId: null, slots: [] };
     updateSavedCount();
@@ -846,13 +868,7 @@
     for (const card of document.querySelectorAll("#cards .card")) {
       card.querySelector(".card-reason").textContent = reasonText(card.dataset.reason);
       card.querySelector(".no-preview").textContent = t("noPreview");
-      card.querySelector(".save-btn").setAttribute("aria-label", t("save"));
-      card.querySelector(".skip-btn").setAttribute("aria-label", t("skip"));
-      const pb = card.querySelector(".play-btn");
-      pb.setAttribute("aria-label", pb.disabled ? t("play.loading")
-        : t(pb.dataset.playing === "true" ? "play.pause" : "play.play", { title: card.dataset.title }));
-      const img = card.querySelector(".art");
-      if (img.getAttribute("src")) img.alt = t("cover", { title: card.dataset.title });
+      labelCard(card);
     }
   }
   $("lang-btn").addEventListener("click", () => {
