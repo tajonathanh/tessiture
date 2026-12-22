@@ -6,6 +6,7 @@ client IPs are only used in memory as rate-limit keys and never logged or stored
 team picked a track."""
 
 import html
+import ipaddress
 import json
 import logging
 import os
@@ -53,7 +54,7 @@ TOO_MANY = "Too many requests. Please wait a minute and try again."
 # The page talks to iTunes directly (search API, artwork on mzstatic, previews on apple.com hosts); nothing inline.
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://*.mzstatic.com data:; "
        "media-src https://*.apple.com https://*.itunes.apple.com; connect-src 'self' https://itunes.apple.com; "
-       "frame-ancestors 'none'")
+       "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 _HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
             "Content-Security-Policy": CSP}
 
@@ -119,6 +120,19 @@ def _client_ip(request: Request) -> str:
     if fwd and fwd.split(",")[-1].strip():
         return fwd.split(",")[-1].strip()
     return request.client.host if request.client else "unknown"
+
+
+def _ip_key(ip: str) -> str:
+    """The rate-limit key of an address: IPv4 as is, IPv6 by its /64, which is what one subscriber gets."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if addr.version == 4:
+        return str(addr)
+    if addr.ipv4_mapped is not None:
+        return str(addr.ipv4_mapped)
+    return str(ipaddress.IPv6Network((int(addr) >> 64 << 64, 64)))
 
 
 def _forgery_reason(request: Request) -> str | None:
@@ -220,13 +234,18 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
     def clear_cookie(resp: Response) -> None:
         resp.delete_cookie(cookie_name, httponly=True, samesite="lax", secure=settings.secure_cookie, path="/")
 
+    def add_headers(resp: Response) -> None:
+        for k, v in _HEADERS.items():
+            resp.headers.setdefault(k, v)
+        if settings.secure_cookie:  # production is https-only; local dev is plain http
+            resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+
     @app.middleware("http")
     async def consent_cookie(request: Request, call_next):
         api = request.url.path.startswith("/api/")
         if api and request.method not in ("GET", "HEAD", "OPTIONS") and (why := _forgery_reason(request)):
             resp = _err(403, f"Refused: {why}")
-            for k, v in _HEADERS.items():
-                resp.headers.setdefault(k, v)
+            add_headers(resp)
             return resp
         # only API calls look the cookie up: pages and static files never touch the database
         raw, uid, stale = (request.cookies.get(cookie_name) if api else None), None, False
@@ -245,16 +264,15 @@ def create_app(settings: Settings, models=None, store: Store | None = None,
         resp = await call_next(request)
         if stale and not any(h.startswith(f"{cookie_name}=") for h in resp.headers.getlist("set-cookie")):
             clear_cookie(resp)
-        for k, v in _HEADERS.items():
-            resp.headers.setdefault(k, v)
-        if settings.secure_cookie:  # production is https-only; local dev is plain http
-            resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
-        if request.url.path == "/" or request.url.path.startswith("/static/"):
+        add_headers(resp)
+        if request.url.path.startswith("/static/fonts/") and resp.status_code in (200, 304):
+            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"  # a new font gets a new file name
+        elif request.url.path == "/" or request.url.path.startswith("/static/"):
             resp.headers["Cache-Control"] = "no-cache"  # revalidate (ETag) so a deploy's new app.js is picked up
         return resp
 
     def limited(request: Request, route: str) -> JSONResponse | None:
-        key = request.state.uid or "ip:" + _client_ip(request)
+        key = request.state.uid or "ip:" + _ip_key(_client_ip(request))
         if limiter.allow(key, route, time.monotonic()):
             return None
         return JSONResponse({"error": TOO_MANY}, status_code=429, headers={"Retry-After": "60"})

@@ -1,4 +1,3 @@
-import pytest
 
 from conftest import make_sessions
 from musicrec.eval.harness import evaluate, split_session

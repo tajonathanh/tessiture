@@ -37,5 +37,6 @@ class ImplicitALS:
         row = sp.csr_matrix((np.ones(len(cols), np.float32), ([0] * len(cols), cols)),
                             shape=(1, len(self.vocab.tracks)))
         ids, _ = self.model.recommend(0, row, N=k, filter_already_liked_items=True, recalculate_user=True)
-        recs = [self.vocab.tracks[i] for i in ids if self.vocab.tracks[i] not in set(seeds)]
+        exclude = set(seeds)
+        recs = [self.vocab.tracks[i] for i in ids if self.vocab.tracks[i] not in exclude]
         return self.popular.fill(recs, seeds, k)

@@ -230,3 +230,11 @@ def test_event_ids_and_text_fields_checked_in_store(store):
     u, lid = mk_list(store)
     bad = [ev("x" * 65, lid), ev("e\x00", lid), ev("e\ud800", lid), {**ev("ts", lid), "client_ts": "t" * 41}]
     assert store.save_events(u, [ev("ok", lid)] + bad) == 1
+
+
+def test_event_text_can_not_start_a_spreadsheet_formula(store):
+    # app-report exports events.csv, which the operator opens in Excel
+    u, lid = mk_list(store)
+    assert store.save_events(u, [ev('=HYPERLINK("http://x")', lid), ev("+1", lid), ev("a,b", lid)]) == 0
+    assert store.save_events(u, [{**ev("ok", lid), "client_ts": "=1+1"}]) == 1  # kept, timed by the server clock
+    assert store.export_tables()["events"]["client_ts"].to_list() == [None]

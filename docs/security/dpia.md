@@ -59,7 +59,7 @@ faite par prudence et parce qu'il s'agit de recherche. **Au DPO de confirmer.**
 
 | Risque | Sources | Gravité | Vraisemblance | Mesures |
 |---|---|---|---|---|
-| Accès illégitime aux données | Fuite de DATABASE_URL, compte Neon/Render/GitHub compromis, injection | Limitée (pseudonymes, pas d'identité) | Limitée | Secrets hors git (gitleaks en CI), rôle applicatif à droits minimaux (à faire), 2FA (à confirmer), requêtes paramétrées |
+| Accès illégitime aux données | Fuite de DATABASE_URL, compte Neon/Render/GitHub compromis, injection | Limitée (pseudonymes, pas d'identité) | Limitée | Secrets hors git (gitleaks en CI), rôle applicatif à droits minimaux (`tessiture_rw`), 2FA (à confirmer), requêtes paramétrées |
 | Réidentification | Croisement des chansons saisies avec un profil public (Deezer, Last.fm) | Limitée à importante pour une personne visée | Faible | Pas d'identifiant externe stocké ; un lien Deezer n'est pas conservé, seules les chansons le sont |
 | Modification non désirée | Attaque sur les données d'étude | Faible pour les personnes ; forte pour le résultat | Moyenne | Contrôles de l'étude : règle anti-robots, test de sensibilité et fragilité (voir modèle de menace) |
 | Disparition | Panne Neon, purge erronée | Négligeable pour les personnes | Faible | Restauration point-in-time de Neon ; la purge à 12 mois est testée |

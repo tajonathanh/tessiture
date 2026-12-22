@@ -196,7 +196,7 @@ def _utc(text: str) -> datetime:
     try:
         ts = datetime.fromisoformat(text.strip()[:-1] + "+00:00" if text.strip().endswith(("Z", "z")) else text)
     except ValueError:
-        raise argparse.ArgumentTypeError(f"not an ISO timestamp: {text!r} (e.g. 2026-11-02T09:00Z)")
+        raise argparse.ArgumentTypeError(f"not an ISO timestamp: {text!r} (e.g. 2026-11-02T09:00Z)") from None
     return ts.astimezone(timezone.utc).replace(tzinfo=None) if ts.tzinfo else ts
 
 
@@ -230,10 +230,13 @@ def cmd_serve(args) -> None:
 
     from musicrec.app.server import Settings, create_app
 
+    # on your own machine the page is plain http: no Secure cookie, no HSTS, and no operator to name in the notice
+    local = args.host in ("127.0.0.1", "localhost", "::1")
     try:
-        s = Settings.from_env(artifacts_dir=args.artifacts, database_url=args.db)
+        s = Settings.from_env(artifacts_dir=args.artifacts, database_url=args.db,
+                              secure_cookie=False if local else None)
     except ValueError as e:
-        sys.exit(f"{e} (--artifacts / --db also work; CONTACT_EMAIL and OPERATOR_NAME are required)")
+        sys.exit(f"{e} (--artifacts / --db also work; OPERATOR_NAME is required unless --host is local)")
     # no access log: it would write client IP addresses
     uvicorn.run(create_app(s), host=args.host, port=args.port, access_log=False)
 
@@ -323,7 +326,7 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("serve", help="run the web app")
     s.add_argument("--artifacts", help="model artefacts directory (default: $ARTIFACTS_DIR)")
     s.add_argument("--db", help="database URL (default: $DATABASE_URL)")
-    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--host", default="127.0.0.1", help="any non-local address turns the https production rules on")
     s.add_argument("--port", type=int, default=8000)
     s.set_defaults(func=cmd_serve)
 
