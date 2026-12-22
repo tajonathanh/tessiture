@@ -19,6 +19,7 @@ dependencies = [
     "requests>=2.34.2",
     "scipy>=1.18.1",
     "sqlalchemy>=2",
+    "threadpoolctl>=3.7.0",
     "tzdata>=2026.5",
     "uvicorn[standard]>=0.54.0",
     "zstandard>=0.25.0",
@@ -36,6 +37,10 @@ dev = [
     "httpx>=0.28.1",
     "pytest>=9.1.1",
 ]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B"]  # real defects only, no formatting rules
+ignore = ["E731", "B905"]  # short named lambdas; zip() without strict=
 
 [tool.pytest.ini_options]
 filterwarnings = [

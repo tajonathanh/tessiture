@@ -31,7 +31,7 @@ Co-occurrence is the most accurate, and item2vec recommends the most long-tail m
 
 About 20 pytest modules cover data parsing, metrics, models, importers, the API and the store.
 
-CI runs on GitHub Actions, with every action pinned to a commit SHA. It runs the tests, `pip-audit` on runtime dependencies, Bandit and Semgrep (OWASP Top 10) static analysis and a secret scan. An OWASP ZAP baseline scan can be run on demand against a deployed instance.
+CI runs on GitHub Actions, with every action pinned to a commit SHA. It runs the tests, Ruff, `pip-audit` on runtime dependencies, Bandit and Semgrep (OWASP Top 10) static analysis and a secret scan. An OWASP ZAP baseline scan can be run on demand against a deployed instance.
 
 The security and privacy documents are a [threat model](docs/security/threat-model.md), a [DPIA](docs/security/dpia.md), an [OWASP ASVS checklist](docs/security/asvs.md), a [breach runbook](docs/security/breach-runbook.md) and a least-privilege [database role](docs/security/neon-app-role.sql). The app does not store IP addresses, logs nothing without consent, and purges inactive users.
 

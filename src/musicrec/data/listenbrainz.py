@@ -37,8 +37,9 @@ def track_key(artist: str, title: str) -> str | None:
 
 def list_incremental_dumps(n: int = 1) -> list[str]:
     """URLs of the n newest non-empty listens dumps, newest first."""
-    index = requests.get(f"{BASE_URL}/", timeout=30).text
-    dirs = re.findall(r'href="(listenbrainz-dump-(\d+)-[^"/]+)/"', index)
+    r = requests.get(f"{BASE_URL}/", timeout=30)
+    r.raise_for_status()
+    dirs = re.findall(r'href="(listenbrainz-dump-(\d+)-[^"/]+)/"', r.text)
     urls = []
     for name, _ in sorted(dirs, key=lambda d: int(d[1]), reverse=True):
         url = f"{BASE_URL}/{name}/{name.replace('listenbrainz-dump', 'listenbrainz-listens-dump')}.tar.zst"
@@ -51,7 +52,9 @@ def list_incremental_dumps(n: int = 1) -> list[str]:
 
 def download(url: str, dest_dir: Path) -> Path:
     """Download url into dest_dir, verified against its .sha256. Skips a file that already verifies."""
-    expected = requests.get(url + ".sha256", timeout=30).text.split()[0]
+    checksum = requests.get(url + ".sha256", timeout=30)
+    checksum.raise_for_status()  # before gigabytes are downloaded and compared with an error page
+    expected = checksum.text.split()[0]
     dest = dest_dir / url.rsplit("/", 1)[1]
     if dest.exists() and _sha256(dest) == expected:
         return dest

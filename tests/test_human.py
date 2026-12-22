@@ -32,7 +32,7 @@ def test_sheet_hides_the_source():
 
 def test_no_repeated_or_seed_tracks_within_a_seed():
     public, _ = sheet()
-    for seed_no, group in public.group_by("seed_no"):
+    for _seed_no, group in public.group_by("seed_no"):
         pairs = list(zip(group["artist"], group["title"]))
         assert len(set(pairs)) == 15
     first = public.filter(pl.col("seed_no") == 0)

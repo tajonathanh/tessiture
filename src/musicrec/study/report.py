@@ -105,6 +105,7 @@ def _with_clocks(ev: pl.DataFrame) -> pl.DataFrame:
                        dtype=pl.Datetime("us"))
     return ev.with_columns(parsed).with_columns(pl.coalesce("client_dt", "server_ts").alias("ts"))
 
+
 def final_saves(events: pl.DataFrame) -> pl.DataFrame:
     """(list_id, position) of the cards whose last save/unsave is a save. Order: server_ts, then the parsed
     client_ts (events sent in one batch share a server_ts; the client clock keeps their real order; an
