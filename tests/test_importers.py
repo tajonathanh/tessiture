@@ -190,3 +190,47 @@ def test_fetch_deezer_asks_for_big_pages(fake_http):
     # Deezer sends 25 tracks per page by default: 80 calls for a 2000-track playlist
     fetch_deezer(1, http=fake_http)
     assert fake_http.urls[0] == "https://api.deezer.com/playlist/1/tracks?limit=1000"
+
+
+# --- broken or unusual files -----------------------------------------------------------------
+
+def test_table_row_with_an_empty_first_column_keeps_its_columns():
+    # stripping the leading tab used to shift the row: artist and title came back as the wrong columns
+    from musicrec.app.importers import parse_playlist_detailed
+
+    pairs, skipped = parse_playlist_detailed(
+        b"title\tartist\talbum\n\tDaft Punk\tDiscovery\nNude\tRadiohead\tIn Rainbows\n")
+    assert pairs == [("Radiohead", "Nude")]
+    assert skipped == ["Daft Punk\tDiscovery"]
+
+
+def test_unclosed_quote_does_not_swallow_the_rows_after_it():
+    # Apple Music exports are not quoted, so a title may start with a lone quotation mark
+    assert parse_playlist(b'title\tartist\n"Foo\tA\nBar\tB\n"Heroes"\tDavid Bowie') == [
+        ("A", '"Foo'), ("B", "Bar"), ("David Bowie", "Heroes")]
+
+
+def test_oversized_cell_is_skipped_not_fatal():
+    from musicrec.app.importers import parse_playlist_detailed
+
+    pairs, skipped = parse_playlist_detailed(b"artist\ttitle\n" + b"a" * 200_000 + b"\tx\nDaft Punk\tAerodynamic")
+    assert pairs == [("Daft Punk", "Aerodynamic")] and len(skipped) == 1
+
+
+def test_truncated_utf16_is_still_read():
+    assert parse_playlist("Radiohead - Nude\n".encode("utf-16") + b"a") == [("Radiohead", "Nude")]
+
+
+def test_absurdly_long_deezer_id_is_not_a_link():
+    with pytest.raises(ImportFormatError):
+        deezer_playlist_id("https://www.deezer.com/playlist/" + "9" * 5000)
+
+
+@pytest.mark.parametrize("body", [[], "x", {"data": None}, {"data": ["x", None, {"title": "A", "artist": "X"}]}])
+def test_deezer_unexpected_json_is_a_clean_error(body):
+    class H:
+        def get(self, url, timeout=None, allow_redirects=True):
+            return _Resp(body)
+
+    with pytest.raises(ImportFormatError):
+        fetch_deezer(1, http=H())

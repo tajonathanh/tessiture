@@ -12,7 +12,7 @@ MAX_SEEDS = 200
 
 ARTIST_KEYS = {"artist", "artist name", "artists", "artiste"}
 TITLE_KEYS = {"title", "name", "track", "track name", "song", "titre"}
-_DEEZER_RE = re.compile(r"^https?://(www\.)?deezer\.com/([a-z]{2}/)?playlist/(\d+)")
+_DEEZER_RE = re.compile(r"^https?://(www\.)?deezer\.com/([a-z]{2}/)?playlist/(\d{1,20})(?!\d)")
 _DASH_RE = re.compile(r"\s+[-–—]\s+")
 
 
@@ -25,11 +25,21 @@ class ImportFormatError(Exception):
 
 def _decode(data: bytes) -> str:
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return data.decode("utf-16")
+        return data.decode("utf-16", errors="replace")  # a cut-off file still reads up to the cut
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
         return data.decode("cp1252", errors="replace")
+
+
+def _cells(line: str, sep: str) -> list[str]:
+    """One row's cells. Each line is parsed on its own: a stray opening quote (Apple Music's export does not quote,
+    so a title may start with one) would otherwise swallow every row after it."""
+    quoting = csv.QUOTE_NONE if line.count('"') % 2 else csv.QUOTE_MINIMAL
+    try:
+        return next(csv.reader([line], delimiter=sep, quoting=quoting), [])
+    except csv.Error:  # a cell over csv's 131072-character limit
+        return []
 
 
 def _parse_table(lines: list[str]):
@@ -41,19 +51,19 @@ def _parse_table(lines: list[str]):
     sep = max("	;,", key=header.count)
     if header.count(sep) == 0:
         return None
-    rows = list(csv.reader(lines, delimiter=sep))
-    columns = [c.strip() for c in rows[0]]
+    columns = [c.strip() for c in _cells(header, sep)]
     names = [c.lower() for c in columns]
     a = next((i for i, n in enumerate(names) if n in ARTIST_KEYS), None)
     t = next((i for i, n in enumerate(names) if n in TITLE_KEYS), None)
     if a is None or t is None:
         return None, [], columns
     out, skipped = [], []
-    for raw, r in zip(lines[1:], rows[1:]):
+    for raw in lines[1:]:
+        r = _cells(raw, sep)
         if len(r) > max(a, t) and r[a].strip() and r[t].strip():
             out.append((r[a].strip(), r[t].strip()))
         else:
-            skipped.append(raw)
+            skipped.append(raw.strip())
     return out, skipped, columns
 
 
@@ -61,12 +71,13 @@ def parse_playlist_detailed(data: bytes) -> tuple[list[tuple[str, str]], list[st
     """Return (pairs, skipped raw lines)."""
     if len(data) > MAX_BYTES:
         raise ImportFormatError("File too large", "size")
-    lines = [ln.strip() for ln in _decode(data).splitlines() if ln.strip()]
+    raw = [ln for ln in _decode(data).splitlines() if ln.strip()]
+    lines = [ln.strip() for ln in raw]
     if len(lines) > MAX_LINES:
         raise ImportFormatError(f"Too many lines (max {MAX_LINES})", "size")
     if not lines:
         raise ImportFormatError("Empty input", "empty")
-    table = _parse_table(lines)
+    table = _parse_table(raw)  # unstripped: a leading tab is an empty first column
     columns: list[str] | None = None
     header_line = None
     if table is not None:
@@ -117,11 +128,12 @@ def fetch_deezer(playlist_id: int, http=requests) -> list[tuple[str, str]]:
         if resp.status_code != 200:
             raise ImportFormatError(unreadable, "deezer", [])
         body = resp.json()
-        if "error" in body:
+        if not isinstance(body, dict) or "error" in body:
             raise ImportFormatError(unreadable, "deezer", [])
-        for tr in body.get("data", []):
-            artist = (tr.get("artist") or {}).get("name")
-            title = tr.get("title")
+        for tr in body.get("data") or []:
+            artist = tr.get("artist") if isinstance(tr, dict) else None
+            artist = artist.get("name") if isinstance(artist, dict) else None
+            title = tr.get("title") if isinstance(tr, dict) else None
             if artist and title:
                 out.append((artist, title))
         url = body.get("next")
